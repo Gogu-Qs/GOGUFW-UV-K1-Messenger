@@ -38,6 +38,18 @@ enum GUI_DisplayType_t
     DISPLAY_RXTX_LOG,
 #endif
 
+#ifdef ENABLE_MESSENGER
+    DISPLAY_MESSENGER,
+#endif
+
+#ifdef ENABLE_GOGUFW_RF_LOG_LITE
+    DISPLAY_RF_LOG,
+#endif
+
+#ifdef ENABLE_REGA
+    DISPLAY_REGA,
+#endif
+
     DISPLAY_N_ELEM,
     DISPLAY_INVALID = 0xFFu
 };

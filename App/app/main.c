@@ -26,6 +26,10 @@
 #include "app/generic.h"
 #include "app/main.h"
 #include "app/menu.h"
+#ifdef ENABLE_MESSENGER
+    #include "app/messenger.h"
+    #include "app/messenger_rf.h"
+#endif
 #include "app/scanner.h"
 
 #ifdef ENABLE_SPECTRUM
@@ -770,6 +774,14 @@ static void MAIN_Key_EXIT(bool bKeyPressed, bool bKeyHeld)
 
 static void MAIN_Key_MENU(bool bKeyPressed, bool bKeyHeld)
 {
+#ifdef ENABLE_MESSENGER
+    if (!bKeyHeld && !bKeyPressed && gWasFKeyPressed) {
+        gWasFKeyPressed = false;
+        MSG_Open();
+        return;
+    }
+#endif
+
     if (bKeyPressed && !bKeyHeld) // menu key pressed
         gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
 

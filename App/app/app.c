@@ -38,6 +38,16 @@
 #include "app/generic.h"
 #include "app/main.h"
 #include "app/menu.h"
+#ifdef ENABLE_MESSENGER
+    #include "app/messenger.h"
+    #include "app/messenger_rf.h"
+#endif
+#ifdef ENABLE_REGA
+    #include "app/rega.h"
+#endif
+#ifdef ENABLE_GOGUFW_RF_LOG_LITE
+    #include "app/rf_log.h"
+#endif
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     #include "app/rxtx_log.h"
 #endif
@@ -87,7 +97,7 @@
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
-static void FullWatchPromoteCurrentBackground(void);
+void APP_FullWatchPromoteCurrentBackground(void);
 #endif
 
 static bool flagSaveVfo;
@@ -129,6 +139,15 @@ void (*const ProcessKeysFunctions[])(KEY_Code_t Key, bool bKeyPressed, bool bKey
 
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     [DISPLAY_RXTX_LOG] = &RXTX_LOG_ProcessKeys,
+#endif
+#ifdef ENABLE_MESSENGER
+    [DISPLAY_MESSENGER] = &MSG_ProcessKeys,
+#endif
+#ifdef ENABLE_GOGUFW_RF_LOG_LITE
+    [DISPLAY_RF_LOG] = &GOGU_RFLOG_ProcessKeys,
+#endif
+#ifdef ENABLE_REGA
+    [DISPLAY_REGA] = &MAIN_ProcessKeys,
 #endif
 };
 
@@ -796,7 +815,7 @@ void APP_StartListening(FUNCTION_Type_t function)
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
-    FullWatchPromoteCurrentBackground();
+    APP_FullWatchPromoteCurrentBackground();
 #endif
     const unsigned int vfo = gEeprom.RX_VFO;
 
@@ -1045,7 +1064,7 @@ uint8_t APP_GetFullWatchScrollPhase(void)
     return gFullWatchScrollPhase;
 }
 
-static void FullWatchPromoteCurrentBackground(void)
+void APP_FullWatchPromoteCurrentBackground(void)
 {
     if (gEeprom.DUAL_WATCH != DUAL_WATCH_FULL ||
         gFullWatchForegroundVfo == NULL ||
@@ -1154,6 +1173,10 @@ static void CheckRadioInterrupts(void)
         } interrupts;
 
         interrupts.__raw = BK4819_ReadRegister(BK4819_REG_02);
+
+#ifdef ENABLE_MESSENGER
+        MSG_RF_OnRadioInterrupt(interrupts.__raw);
+#endif
 
         // 0 = no phase shift
         // 1 = 120deg phase shift
@@ -1871,6 +1894,10 @@ void APP_TimeSlice10ms(void)
 
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     RXTX_LOG_Task10ms();
+#endif
+#ifdef ENABLE_MESSENGER
+    MSG_RF_Tick10ms();
+    MSG_Tick();
 #endif
 
     BACKLIGHT_Update();

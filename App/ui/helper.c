@@ -281,6 +281,239 @@ void UI_DisplayFrequency(const char *string, uint8_t X, uint8_t Y, bool center)
 }
 #endif
 
+void UI_GOGU_DrawHeader(const char *title, const char *badge)
+{
+    if (title != NULL)
+        UI_PrintStringSmallBold(title, 0, 127, 0);
+
+    if (badge != NULL && badge[0] != '\0') {
+#ifdef ENABLE_FEAT_F4HWN
+        const uint8_t width = (uint8_t)(strlen(badge) * 4u);
+        const uint8_t x = width >= 127u ? 1u : (uint8_t)(127u - width);
+        GUI_DisplaySmallest(badge, x, 2u, false, true);
+#else
+        const uint8_t width = (uint8_t)(strlen(badge) * 7u);
+        const uint8_t x = width >= 127u ? 1u : (uint8_t)(127u - width);
+        UI_GOGU_PrintSmallAtY(badge, x, 1u, false);
+#endif
+    }
+}
+
+void UI_GOGU_DrawDottedSeparator(uint8_t y)
+{
+    /* One clear pixel at each edge keeps the shared chrome centred. */
+    for (uint8_t x = 1u; x < 127u; x = (uint8_t)(x + 4u))
+        UI_DrawLineBuffer(gFrameBuffer, x, y, (uint8_t)(x + 1u), y, true);
+}
+
+static uint8_t UI_GOGU_TinyWidth(const char *text)
+{
+    return text == NULL ? 0u : (uint8_t)(strlen(text) * 4u);
+}
+
+void UI_GOGU_DrawFooter(const char *left, const char *center, const char *right)
+{
+    UI_GOGU_DrawDottedSeparator(UI_GOGU_BOTTOM_SEPARATOR_Y);
+#ifdef ENABLE_FEAT_F4HWN
+    if (left != NULL)
+        GUI_DisplaySmallest(left, 1u, 49u, false, true);
+    if (center != NULL) {
+        const uint8_t width = UI_GOGU_TinyWidth(center);
+        GUI_DisplaySmallest(center, width >= 128u ? 0u : (uint8_t)((128u - width) / 2u), 49u, false, true);
+    }
+    if (right != NULL) {
+        const uint8_t width = UI_GOGU_TinyWidth(right);
+        GUI_DisplaySmallest(right, width >= 128u ? 0u : (uint8_t)(128u - width), 49u, false, true);
+    }
+#else
+    if (left != NULL) UI_PrintStringSmallNormal(left, 1u, 0u, 6u);
+    if (center != NULL) UI_PrintStringSmallNormal(center, 0u, 127u, 6u);
+    if (right != NULL) {
+        const uint8_t width = (uint8_t)(strlen(right) * 7u);
+        UI_PrintStringSmallNormal(right, width >= 128u ? 0u : (uint8_t)(128u - width), 0u, 6u);
+    }
+#endif
+}
+
+void UI_GOGU_DrawFloatingPopup(const char *title, const char *detail)
+{
+    const bool single_line = detail == NULL;
+    /* Both variants share the UNLOCK KEYBOARD popup's top and side edges.
+     * The detail variant only extends farther down for its second line. */
+    const uint8_t x0 = 8u;
+    const uint8_t x1 = 119u;
+    const uint8_t y0 = 20u;
+    const uint8_t y1 = single_line ? 35u : 43u;
+
+    for (uint8_t y = y0; y <= y1; y++)
+        for (uint8_t x = x0; x <= x1; x++)
+            UI_DrawPixelBuffer(gFrameBuffer, x, y, false);
+
+    UI_DrawRectangleBuffer(gFrameBuffer, x0, y0, x1, y1, true);
+
+    if (single_line) {
+        /* Match the main-screen UNLOCK KEYBOARD font exactly. */
+        UI_PrintStringSmallBold(title, 0u, 127u, 3u);
+        return;
+    }
+
+#ifdef ENABLE_FEAT_F4HWN
+    /* Match UNLOCK KEYBOARD's title font, weight and vertical placement. */
+    if (title != NULL)
+        UI_PrintStringSmallBold(title, 0u, 127u, 3u);
+    if (detail != NULL) {
+        const uint8_t width = UI_GOGU_TinyWidth(detail);
+        GUI_DisplaySmallest(detail, width >= 128u ? 0u : (uint8_t)((128u - width) / 2u),
+                            34u, false, true);
+    }
+#else
+    if (title != NULL) {
+        const uint8_t width = (uint8_t)(strlen(title) * 7u);
+        UI_GOGU_PrintSmallAtY(title, width >= 128u ? 0u : (uint8_t)((128u - width) / 2u),
+                              21u, false);
+    }
+    if (detail != NULL) {
+        const uint8_t width = (uint8_t)(strlen(detail) * 7u);
+        UI_GOGU_PrintSmallAtY(detail, width >= 128u ? 0u : (uint8_t)((128u - width) / 2u),
+                              33u, false);
+    }
+#endif
+}
+
+void UI_GOGU_PrintSmallAtY(const char *text, uint8_t x, uint8_t y, bool inverted)
+{
+    if (text == NULL)
+        return;
+
+    const uint8_t pitch = 7u;
+    if (inverted)
+        UI_GOGU_InvertBand(y > 0u ? (uint8_t)(y - 1u) : y, 9u);
+    for (uint8_t i = 0u; text[i] != '\0' && x < 128u; i++, x = (uint8_t)(x + pitch)) {
+        const char c = text[i];
+        if (c <= ' ' || c >= 127)
+            continue;
+        const uint8_t *font = FONT_GetSmallFont(UI_FONT_SETTING, false);
+        const uint16_t index = (uint16_t)((uint8_t)c - ' ' - 1u);
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+        uint8_t glyph[FONT_SMALL_WIDTH];
+        FW_ASSETS_Read(font + index * FONT_SMALL_WIDTH, glyph, sizeof(glyph));
+#else
+        uint16_t bit = index * FONT_SMALL_WIDTH * 7u;
+#endif
+        for (uint8_t col = 0u; col < FONT_SMALL_WIDTH && (uint8_t)(x + col) < 128u; col++) {
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+            const uint8_t bits = glyph[col];
+#else
+            const uint16_t byte = bit >> 3;
+            const uint16_t packed = font[byte] |
+                                    ((uint16_t)font[byte + 1u] << 8);
+            const uint8_t bits = (packed >> (bit & 7u)) & 0x7Fu;
+#endif
+            for (uint8_t row = 0u; row < 7u && (uint8_t)(y + row) < 56u; row++) {
+                if ((bits & (1u << row)) != 0u)
+                    UI_DrawPixelBuffer(gFrameBuffer, (uint8_t)(x + col), (uint8_t)(y + row), !inverted);
+            }
+#ifndef ENABLE_FEAT_F4HWN_FW_ASSETS
+            bit += 7u;
+#endif
+        }
+    }
+}
+
+void UI_GOGU_InvertArea(uint8_t x0, uint8_t x1, uint8_t y, uint8_t height)
+{
+    if (x1 > 127u)
+        x1 = 127u;
+    uint8_t end = (uint8_t)(y + height);
+    if (end > 56u)
+        end = 56u;
+    for (uint8_t py = y; py < end; py++) {
+        const uint8_t mask = (uint8_t)(1u << (py & 7u));
+        for (uint8_t x = x0; x <= x1; x++)
+            gFrameBuffer[py >> 3][x] ^= mask;
+    }
+}
+
+void UI_GOGU_InvertBand(uint8_t y, uint8_t height)
+{
+    UI_GOGU_InvertArea(0u, 127u, y, height);
+}
+
+uint8_t UI_GOGU_TextEditorCursor = 0xFFu;
+
+void UI_GOGU_DrawTextEditor(const char *title, const char *text, uint8_t max_len,
+                            const char *primary_action, const char *mode,
+                            bool multiline, const char *footer_center)
+{
+    char counter[10];
+    char mode_label[6] = "*:";
+    uint8_t used = text == NULL ? 0u : (uint8_t)strlen(text);
+    if (used > max_len)
+        used = max_len;
+    if (mode != NULL && mode[0] != '\0') {
+        uint8_t n = 0u;
+        while (n < 3u && mode[n] != '\0') {
+            mode_label[2u + n] = mode[n];
+            n++;
+        }
+        mode_label[2u + n] = '\0';
+    }
+
+    UI_DisplayClear();
+#ifdef ENABLE_FEAT_F4HWN
+    UI_DisplayUnlockKeyboard(5u);
+#endif
+    sprintf(counter, "%u/%u", (unsigned)used, (unsigned)max_len);
+    UI_GOGU_DrawHeader(title, counter);
+#ifdef ENABLE_FEAT_F4HWN
+    GUI_DisplaySmallest(mode_label, 1u, 2u, false, true);
+#else
+    UI_GOGU_PrintSmallAtY(mode_label, 1u, 1u, false);
+#endif
+    UI_GOGU_DrawDottedSeparator(UI_GOGU_TOP_SEPARATOR_Y);
+
+    if (text != NULL && text[0] != '\0') {
+        if (multiline) {
+            char line[18];
+            const char *p = text;
+            for (uint8_t row = 0u; row < 3u && *p != '\0'; row++) {
+                uint8_t n = 0u;
+                while (p[n] != '\0' && n < 17u) {
+                    line[n] = p[n];
+                    n++;
+                }
+                line[n] = '\0';
+                UI_GOGU_PrintSmallAtY(line, 1u, (uint8_t)(13u + row * 10u), false);
+                p += n;
+            }
+        } else {
+            UI_PrintStringSmallBold(text, 4u, 123u, 3u);
+        }
+    }
+
+    if (UI_GOGU_TextEditorCursor != 0xFFu && UI_GOGU_TextEditorCursor <= used) {
+        uint8_t x;
+        uint8_t y;
+        if (multiline) {
+            const uint8_t row = UI_GOGU_TextEditorCursor / 17u;
+            const uint8_t col = UI_GOGU_TextEditorCursor % 17u;
+            x = (uint8_t)(1u + col * 7u);
+            y = (uint8_t)(21u + row * 10u);
+        } else {
+            const uint8_t text_x = (uint8_t)(4u + (120u - used * 7u) / 2u);
+            x = (uint8_t)(text_x + UI_GOGU_TextEditorCursor * 7u);
+            y = 32u;
+        }
+        if (x > 122u) x = 122u;
+        const uint8_t mask = (uint8_t)(1u << (y & 7u));
+        for (uint8_t i = 0u; i < 6u; i++)
+            gFrameBuffer[y >> 3][x + i] |= mask;
+    }
+    UI_GOGU_TextEditorCursor = 0xFFu;
+
+    UI_GOGU_DrawFooter(primary_action, footer_center, "EXIT");
+}
+
 void UI_DrawPixelBuffer(uint8_t (*buffer)[128], uint8_t x, uint8_t y, bool black)
 {
     const uint8_t pattern = 1 << (y % 8);

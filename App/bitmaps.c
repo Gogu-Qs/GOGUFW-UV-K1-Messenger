@@ -200,6 +200,19 @@ const uint8_t BITMAP_VFO_Lock[7] FW_ASSET =
     0b00111100,
 };
 
+/* GoGu compact FSK policy and no-roger marks. */
+const uint8_t BITMAP_FskTx[8] FW_ASSET =
+{
+    0b00101010, 0b00001010, 0b00110010, 0b00000100,
+    0b00111000, 0b00000000, 0b00000000, 0b00000000,
+};
+
+const uint8_t BITMAP_NoRoger[8] FW_ASSET =
+{
+    0b00110000, 0b00110000, 0b00111110, 0b00000010,
+    0b00000110, 0b00000000, 0b00000000, 0b00000000,
+};
+
 /*
 const uint8_t BITMAP_VFO_Default[7] =
 {

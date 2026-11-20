@@ -55,6 +55,10 @@ void UI_DisplayAudioScope(void);
 #endif
 void UI_MAIN_TimeSlice500ms(void);
 void UI_DisplayMain(void);
+void UI_FormatFrequency(uint32_t freq, char *buffer);
+#ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
+bool UI_DisplayActionPicker(void);
+#endif
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
 void UI_MAIN_UpdateFullWatchArrows(void);
 #endif

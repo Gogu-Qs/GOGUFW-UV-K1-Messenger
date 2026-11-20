@@ -1311,8 +1311,10 @@ void SETTINGS_SaveChannel(uint16_t Channel, uint8_t VFO, const VFO_Info_t *pVFO,
             | ((pVFO->DTMF_DECODING_ENABLE & 1u) << 0)
 #endif
         ;
-        State[1]._8[6] =  pVFO->STEP_SETTING;
-#ifdef ENABLE_FEAT_F4HWN
+        State[1]._8[6] = (pVFO->NO_FSK_TX << 7)
+                       | (pVFO->NO_ROGER << 6)
+                       | (pVFO->STEP_SETTING & 0x3Fu);
+#if defined(ENABLE_FEAT_F4HWN) && !defined(ENABLE_GOGUFW_SCRAMBLER)
         State[1]._8[7] =  0;
 #else
         State[1]._8[7] =  pVFO->SCRAMBLING_TYPE;

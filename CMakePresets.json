@@ -186,8 +186,17 @@
             "inherits": "Fusion",
             "cacheVariables": {
                 "AUTHOR_STRING_2": "GOGUFW",
-                "VERSION_STRING_2": "v5.0.0-dev",
+                "VERSION_STRING_2": "v5.0.0",
                 "EDITION_STRING": "GOGUFW 5.0.0",
+                "ENABLE_MESSENGER": true,
+                "ENABLE_REGA": true,
+                "ENABLE_GOGUFW_DTMF_LIVE": true,
+                "ENABLE_GOGUFW_CALLTX": true,
+                "ENABLE_GOGUFW_SCRAMBLER": true,
+                "ENABLE_FEAT_F4HWN_RXTX_LOG": false,
+                "ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP": false,
+                "ENABLE_FEAT_F4HWN_RXTX_LOG_K5VIEWER": false,
+                "ENABLE_GOGUFW_RF_LOG_LITE": true,
                 "TARGET": "gogufw.5.0.0"
             }
         }

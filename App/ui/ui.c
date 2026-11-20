@@ -33,6 +33,15 @@
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     #include "app/rxtx_log.h"
 #endif
+#ifdef ENABLE_MESSENGER
+    #include "app/messenger_ui.h"
+#endif
+#ifdef ENABLE_GOGUFW_RF_LOG_LITE
+    #include "app/rf_log.h"
+#endif
+#ifdef ENABLE_REGA
+    #include "app/rega.h"
+#endif
 #include "ui/inputbox.h"
 #include "ui/main.h"
 #include "ui/menu.h"
@@ -69,6 +78,15 @@ void (*const UI_DisplayFunctions[])(void) = {
 
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     [DISPLAY_RXTX_LOG] = &UI_DisplayRxTxLog,
+#endif
+#ifdef ENABLE_MESSENGER
+    [DISPLAY_MESSENGER] = &UI_DisplayMessenger,
+#endif
+#ifdef ENABLE_GOGUFW_RF_LOG_LITE
+    [DISPLAY_RF_LOG] = &UI_DisplayGoguRfLog,
+#endif
+#ifdef ENABLE_REGA
+    [DISPLAY_REGA] = &UI_DisplayREGA,
 #endif
 };
 

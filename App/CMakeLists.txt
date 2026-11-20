@@ -27,6 +27,7 @@ target_sources(App INTERFACE
     app/main.c
     app/menu.c
     app/scanner.c
+    app/text_input.c
     audio.c
     bitmaps.c
     board.c
@@ -156,6 +157,21 @@ enable_feature(ENABLE_FLASHLIGHT
     app/flashlight.c
 )
 
+enable_feature(ENABLE_MESSENGER
+    app/messenger.c
+    app/messenger_store.c
+    app/messenger_packet.c
+    app/messenger_ui.c
+    app/messenger_rf.c
+)
+if(ENABLE_MESSENGER)
+    set_source_files_properties(
+        app/messenger.c app/messenger_store.c app/messenger_packet.c
+        app/messenger_ui.c app/messenger_rf.c app/text_input.c
+        PROPERTIES COMPILE_OPTIONS "-Oz;-fno-inline-functions"
+    )
+endif()
+
 # ---- CUSTOM MODS ----
 
 enable_feature(ENABLE_SPECTRUM
@@ -186,6 +202,10 @@ enable_feature(ENABLE_SCAN_RANGES)
 
 # Thank you @reppad
 enable_feature(ENABLE_EXTRA_UART_CMD)
+# Thank you @markusb
+enable_feature(ENABLE_REGA
+    app/rega.c
+)
 
 # ---- F4HWN MODS ----
 
@@ -263,6 +283,21 @@ if(ENABLE_FEAT_F4HWN_FOXHUNT OR ENABLE_FEAT_F4HWN_BEACON)
     target_sources(App INTERFACE app/foxhunt.c)
 endif()
 enable_feature(ENABLE_FEAT_F4HWN_ACTION_PICKER)
+enable_feature(ENABLE_GOGUFW_DTMF_LIVE)
+enable_feature(ENABLE_GOGUFW_CALLTX
+    app/calltx_store.c
+)
+enable_feature(ENABLE_GOGUFW_SCRAMBLER)
+
+# Size-pressure fallback only. The GOGUFW release preset keeps the complete
+# F4HWN RX/TX log unless the final integration gate says otherwise.
+enable_feature(ENABLE_GOGUFW_RF_LOG_LITE
+    app/rf_log.c
+)
+
+if(ENABLE_GOGUFW_RF_LOG_LITE AND ENABLE_FEAT_F4HWN_RXTX_LOG)
+    message(FATAL_ERROR "Select either F4HWN RX/TX Log or GOGUFW RF Log Lite, not both.")
+endif()
 
 if(ENABLE_FEAT_F4HWN_ACTION_PICKER AND NOT ENABLE_FEAT_F4HWN)
     message(FATAL_ERROR "ENABLE_FEAT_F4HWN_ACTION_PICKER requires ENABLE_FEAT_F4HWN.")

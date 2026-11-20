@@ -406,8 +406,17 @@ void RADIO_ConfigureChannel(const unsigned int VFO, const unsigned int configure
         pVfo->Modulation = tmp;
 
         tmp = data[6];
-        if (tmp >= STEP_N_ELEM)
+        if (tmp == 0xFFu) {
+            pVfo->NO_FSK_TX = false;
+            pVfo->NO_ROGER = false;
             tmp = STEP_12_5kHz;
+        } else {
+            pVfo->NO_FSK_TX = !!((tmp >> 7) & 1u);
+            pVfo->NO_ROGER = !!((tmp >> 6) & 1u);
+            tmp &= 0x3Fu;
+            if (tmp >= STEP_N_ELEM)
+                tmp = STEP_12_5kHz;
+        }
         pVfo->STEP_SETTING  = tmp;
         pVfo->StepFrequency = gStepFrequencyTable[tmp];
 

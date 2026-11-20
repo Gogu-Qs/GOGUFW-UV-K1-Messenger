@@ -1307,7 +1307,7 @@ void UI_MAIN_TimeSlice500ms(void)
 
 // ----------------------------------------
 
-static void UI_FormatFrequency(uint32_t freq, char *buffer) {
+void UI_FormatFrequency(uint32_t freq, char *buffer) {
     sprintf(buffer, "%3u.%05u", freq / 100000, freq % 100000);
 }
 
@@ -1445,6 +1445,26 @@ static void UI_PrintActionPickerLabel(uint8_t index, uint8_t line, bool big)
     else
         UI_PrintStringSmallNormal(label, 0, LCD_WIDTH, line);
 }
+
+bool UI_DisplayActionPicker(void)
+{
+    if (gActionPickerKey == 0)
+        return false;
+
+    UI_DisplayClear();
+    const uint8_t selection = gActionPickerSelection[gActionPickerKey - 1];
+    uint8_t previous = selection - 1;
+    uint8_t next = selection + 1;
+    if (previous == 0) previous = SIDEFUNCTION_COUNT - 1;
+    if (next >= SIDEFUNCTION_COUNT) next = 1;
+    UI_PrintActionPickerLabel(previous, 1, false);
+    UI_PrintActionPickerLabel(selection, 2, true);
+    UI_PrintActionPickerLabel(next, 4, false);
+    if (!ACTION_IsAvailable(selection))
+        UI_PrintStringSmallNormalInverse("N/A", 53, 0, 6);
+    ST7565_BlitFullScreen();
+    return true;
+}
 #endif
 
 void UI_DisplayMain(void)
@@ -1472,24 +1492,8 @@ void UI_DisplayMain(void)
     }
 
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
-    if (gActionPickerKey != 0) {
-        const uint8_t selection = gActionPickerSelection[gActionPickerKey - 1];
-        uint8_t previous = selection - 1;
-        uint8_t next = selection + 1;
-
-        if (previous == 0)
-            previous = SIDEFUNCTION_COUNT - 1;
-        if (next >= SIDEFUNCTION_COUNT)
-            next = 1;
-
-        UI_PrintActionPickerLabel(previous, 1, false);
-        UI_PrintActionPickerLabel(selection, 2, true);
-        UI_PrintActionPickerLabel(next, 4, false);
-        if (!ACTION_IsAvailable(selection))
-            UI_PrintStringSmallNormalInverse("N/A", 53, 0, 6);
-        ST7565_BlitFullScreen();
+    if (UI_DisplayActionPicker())
         return;
-    }
 #endif
 
 #ifndef ENABLE_FEAT_F4HWN
