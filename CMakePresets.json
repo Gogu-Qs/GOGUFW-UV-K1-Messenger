@@ -180,6 +180,16 @@
                 "EDITION_STRING": "Service",
                 "TARGET": "f4hwn.service"
             }
+        },
+        {
+            "name": "GOGUFW-5.0.0",
+            "inherits": "Fusion",
+            "cacheVariables": {
+                "AUTHOR_STRING_2": "GOGUFW",
+                "VERSION_STRING_2": "v5.0.0-dev",
+                "EDITION_STRING": "GOGUFW 5.0.0",
+                "TARGET": "gogufw.5.0.0"
+            }
         }
     ],
     "buildPresets": [
@@ -194,6 +204,10 @@
         {
             "name": "Service",
             "configurePreset": "Service"
+        },
+        {
+            "name": "GOGUFW-5.0.0",
+            "configurePreset": "GOGUFW-5.0.0"
         }
     ]
 }

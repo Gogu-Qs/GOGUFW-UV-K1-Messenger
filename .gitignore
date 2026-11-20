@@ -10,6 +10,7 @@ compile_commands.json
 .claude
 .agents
 /docs
+!/docs/
 k5_eeprom.raw
 
 /build
