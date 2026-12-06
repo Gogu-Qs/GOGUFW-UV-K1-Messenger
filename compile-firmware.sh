@@ -133,14 +133,16 @@ run_preset_build() {
 
 build_preset() {
   local preset="$1"
-  local preset_slug log_file bin_file flash_size ram_size status warning_count
+  local preset_slug target log_file bin_file flash_size ram_size status warning_count
 
   # macOS ships Bash 3.2, which does not support Bash 4's ${var,,} syntax.
   preset_slug="$(printf '%s' "$preset" | tr '[:upper:]' '[:lower:]')"
+  target="f4hwn.${preset_slug}"
+  if [[ "$preset" == "GOGUFW-5.0.0" ]]; then
+    target="gogufw.5.0.0"
+  fi
   log_file="$(mktemp)"
-  bin_file=""
-
-  find "build/${preset}" -maxdepth 1 -type f -name 'f4hwn.*' -delete 2>/dev/null || true
+  bin_file="build/${preset}/${target}.bin"
 
   if (( QUIET )); then
     printf "🔨 Building %-10s ... " "$preset"
@@ -187,8 +189,7 @@ build_preset() {
     return "$status"
   fi
 
-  bin_file="build/${preset}/f4hwn.${preset_slug}.bin"
-  if [[ -z "$bin_file" || ! -f "$bin_file" ]]; then
+  if [[ ! -f "$bin_file" ]]; then
     if (( QUIET )); then
       printf "❌ FAILED\n"
     fi
@@ -202,8 +203,8 @@ build_preset() {
 
   # With firmware assets, the .bin is the release package (image + asset
   # pack): the internal flash only holds the image.
-  if [[ -f "build/${preset}/f4hwn.${preset_slug}.image.bin" ]]; then
-    flash_size="$(wc -c < "build/${preset}/f4hwn.${preset_slug}.image.bin")"
+  if [[ -f "${bin_file%.bin}.image.bin" ]]; then
+    flash_size="$(wc -c < "${bin_file%.bin}.image.bin")"
   else
     flash_size="$(wc -c < "$bin_file")"
   fi
@@ -230,8 +231,8 @@ build_preset() {
   RESULT_FLASH_SIZES+=("$flash_size")
   RESULT_RAM_SIZES+=("$ram_size")
   # Asset pack (32-byte header + payload), empty when the preset has none.
-  if [[ -f "build/${preset}/f4hwn.${preset_slug}.assets.bin" ]]; then
-    RESULT_ASSET_SIZES+=("$(wc -c < "build/${preset}/f4hwn.${preset_slug}.assets.bin" | tr -d ' ')")
+  if [[ -f "${bin_file%.bin}.assets.bin" ]]; then
+    RESULT_ASSET_SIZES+=("$(wc -c < "${bin_file%.bin}.assets.bin" | tr -d ' ')")
   else
     RESULT_ASSET_SIZES+=("")
   fi
