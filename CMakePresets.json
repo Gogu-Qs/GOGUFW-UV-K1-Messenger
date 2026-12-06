@@ -175,7 +175,7 @@
                 "ENABLE_FEAT_F4HWN_RESCUE_OPS": false,
                 "ENABLE_FEAT_F4HWN_OVERLAY_APPS": false,
                 "ENABLE_FEAT_F4HWN_OVERLAY_BEAM": false,
-                "ENABLE_FEAT_F4HWN_OVERLAY_INFO": true,
+                "ENABLE_FEAT_F4HWN_OVERLAY_INFO": false,
                 "ENABLE_FEAT_F4HWN_EXT_FLASH_RW": true,
                 "EDITION_STRING": "Service",
                 "TARGET": "f4hwn.service"

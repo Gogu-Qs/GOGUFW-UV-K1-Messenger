@@ -15,7 +15,11 @@ jobs:
     - name: Compile firmware
       run: |
         chmod +x compile-firmware.sh compile-app.sh
+        ./compile-firmware.sh GOGUFW-5.0.0
         ./compile-firmware.sh All
+
+    - name: Compile overlay applications
+      run: |
         ./compile-app.sh All
 
     - name: Upload artifacts
