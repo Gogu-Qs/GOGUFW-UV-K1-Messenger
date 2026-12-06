@@ -18,6 +18,9 @@
 #define MSG_STATUS_ACKED       2u
 #define MSG_STATUS_FAILED      3u
 
+/* Runtime age for messages loaded from a previous power cycle. */
+#define MSG_AGE_OLD UINT16_MAX
+
 typedef struct {
     bool     used;
     bool     unread;

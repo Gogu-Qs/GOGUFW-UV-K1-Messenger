@@ -17,6 +17,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "../app_api.h"
+#include "../../gogufw_storage.h"
 #include "flashmap_assets.h"
 
 #define VISIBLE_ROWS        7u
@@ -36,9 +37,10 @@
 #define STATE_FIRST         (CONFIG_FIRST + CONFIG_COUNT)
 #define APP_SLOT_FIRST      (STATE_FIRST + 2u)
 #define APP_SLOT_COUNT      64u
-#define APP_SLOT_CEILING    100u
-#define APP_RESERVE_FIRST   (APP_SLOT_FIRST + APP_SLOT_COUNT)
-#define FW_ASSET_FIRST      (APP_RESERVE_FIRST + 1u)
+#define GOGU_REGION_FIRST   (APP_SLOT_FIRST + APP_SLOT_COUNT)
+#define GOGU_REGION_COUNT   5u
+#define MSG_VAULT_ENTRY     (GOGU_REGION_FIRST + 3u)
+#define FW_ASSET_FIRST      (GOGU_REGION_FIRST + GOGU_REGION_COUNT)
 #define FW_ASSET_COUNT      FW_SLOT_COUNT
 #define SONIC_FIRST         (FW_ASSET_FIRST + FW_ASSET_COUNT)
 #define BREAK_ENTRY         (SONIC_FIRST + 1u)  /* before the registers: own space */
@@ -55,17 +57,17 @@
 #define FW_FLAG_COMMITTED   0x0001u
 #define FW_IMAGE_MAX        0x0001D800u
 
-#define APP_REGION_BASE     0x00102000u
+#define APP_REGION_BASE     GOGU_APP_REGION_BASE
 #define APP_SLOT_STRIDE     0x00002000u
 #define APP_MAGIC           0x31504146u
 #define APP_HEADER_VERSION  1u
 #define APP_FLAG_COMMITTED  0x0001u
 #define APP_CODE_MAX        0x00001000u
 
-#define FW_ASSET_REGION_BASE 0x001CA000u
+#define FW_ASSET_REGION_BASE GOGU_FW_ASSET_BASE
 #define FW_ASSET_SLOT_SIZE   0x00004000u
-#define SONIC_REGION_BASE    0x001DE000u
-#define EXT_FLASH_END        0x001FFFFFu
+#define SONIC_REGION_BASE    GOGU_SONIC_RESERVE_BASE
+#define EXT_FLASH_END        (GOGU_FLASH_END - 1u)
 
 #define STATE_BASE          0x00100000u
 #define STATE_SECTOR        0x00001000u
@@ -150,9 +152,13 @@ _Static_assert(sizeof(app_header_t) == 64u && offsetof(app_header_t, name) == 20
 _Static_assert(sizeof(state_record_t) == 24u &&
                offsetof(state_record_t, state_crc32) == 20u,
                "multiboot state layout changed");
-_Static_assert(APP_REGION_BASE + APP_SLOT_CEILING * APP_SLOT_STRIDE ==
-               FW_ASSET_REGION_BASE,
-               "app reserve must end where firmware assets start");
+_Static_assert(APP_REGION_BASE + APP_SLOT_COUNT * APP_SLOT_STRIDE == GOGU_SYSTEM_A_BASE &&
+               GOGU_SYSTEM_A_END == GOGU_SYSTEM_B_BASE &&
+               GOGU_SYSTEM_B_END == GOGU_MIGRATION_BASE &&
+               GOGU_MIGRATION_END == GOGU_MSG_VAULT_BASE &&
+               GOGU_MSG_VAULT_END == GOGU_GUARD_BASE &&
+               GOGU_GUARD_END == FW_ASSET_REGION_BASE,
+               "GOGUFW private regions must fill the space between apps and assets");
 _Static_assert(FW_ASSET_REGION_BASE + FW_ASSET_COUNT * FW_ASSET_SLOT_SIZE ==
                SONIC_REGION_BASE,
                "firmware assets must end where Sonic 4K starts");
@@ -192,11 +198,16 @@ static const uint32_t first_ends[] = {
     0x00FFFFu, 0x0101FFu, 0x010FFFu, 0x011FFFu, 0x017FFFu, 0x01FFFFu,
 };
 
-/* Entry shown at the top for keys 0..9: 1..9 in flash order, 0 the end. */
+static const uint32_t private_boundaries[GOGU_REGION_COUNT + 1u] = {
+    GOGU_SYSTEM_A_BASE, GOGU_SYSTEM_B_BASE, GOGU_MIGRATION_BASE,
+    GOGU_MSG_VAULT_BASE, GOGU_GUARD_BASE, FW_ASSET_REGION_BASE,
+};
+
+/* Keys 1..8 follow flash order; 9 opens the vault, 0 the security cards. */
 static const uint8_t section_entries[10] = {
     BREAK_ENTRY,                        /* SECURITY REGISTERS, then 1 to 3 */
     0u, 1u, 3u, 5u,                     /* CONFIG 0, CALIBRATION, LOGO, LOG */
-    FW_SLOT_FIRST, CONFIG_FIRST, STATE_FIRST, APP_SLOT_FIRST, APP_RESERVE_FIRST,
+    FW_SLOT_FIRST, CONFIG_FIRST, STATE_FIRST, APP_SLOT_FIRST, MSG_VAULT_ENTRY,
 };
 
 static char hex_digit(uint8_t value)
@@ -310,12 +321,13 @@ static void entry_range(uint16_t entry, uint32_t *start, uint32_t *end)
     } else if (entry < APP_SLOT_FIRST) {
         *start = STATE_BASE + (uint32_t)(entry - STATE_FIRST) * STATE_SECTOR;
         *end = *start + STATE_SECTOR - 1u;
-    } else if (entry < APP_RESERVE_FIRST) {
+    } else if (entry < GOGU_REGION_FIRST) {
         *start = APP_REGION_BASE + (uint32_t)(entry - APP_SLOT_FIRST) * APP_SLOT_STRIDE;
         *end = *start + APP_SLOT_STRIDE - 1u;
-    } else if (entry == APP_RESERVE_FIRST) {
-        *start = APP_REGION_BASE + APP_SLOT_COUNT * APP_SLOT_STRIDE;
-        *end = FW_ASSET_REGION_BASE - 1u;
+    } else if (entry < FW_ASSET_FIRST) {
+        const uint16_t zone = entry - GOGU_REGION_FIRST;
+        *start = private_boundaries[zone];
+        *end = private_boundaries[zone + 1u] - 1u;
     } else if (entry < SONIC_FIRST) {
         *start = FW_ASSET_REGION_BASE +
                  (uint32_t)(entry - FW_ASSET_FIRST) * FW_ASSET_SLOT_SIZE;
@@ -588,11 +600,11 @@ static void format_label(uint16_t entry, char *out)
     } else if (entry < APP_SLOT_FIRST) {
         const uint16_t zone = 10u + entry - STATE_FIRST;
         asset_text(T_ZONE + zone * T_ZONE_STRIDE, out, T_ZONE_STRIDE);
-    } else if (entry < APP_RESERVE_FIRST) {
+    } else if (entry < GOGU_REGION_FIRST) {
         format_slot((uint8_t)(entry - APP_SLOT_FIRST), false, out);
     } else {
         /* the break has no label of its own */
-        const uint16_t zone = 12u + entry - APP_RESERVE_FIRST - (entry > BREAK_ENTRY);
+        const uint16_t zone = 12u + entry - GOGU_REGION_FIRST - (entry > BREAK_ENTRY);
         asset_text(T_ZONE + zone * T_ZONE_STRIDE, out, T_ZONE_STRIDE);
     }
 }
@@ -610,15 +622,15 @@ static void format_description(uint16_t entry, char *out)
     } else if (entry < APP_SLOT_FIRST) {
         format_state_description((uint8_t)(entry - STATE_FIRST), out);
         return;
-    } else if (entry < APP_RESERVE_FIRST) {
+    } else if (entry < GOGU_REGION_FIRST) {
         format_app_description((uint8_t)(entry - APP_SLOT_FIRST), out);
         return;
-    } else if (entry == APP_RESERVE_FIRST) {
-        description = 9u;
+    } else if (entry < FW_ASSET_FIRST) {
+        description = 9u + entry - GOGU_REGION_FIRST;
     } else if (entry < SONIC_FIRST) {
-        description = 10u;
+        description = 14u;
     } else if (entry == SONIC_FIRST) {
-        description = 11u;
+        description = 15u;
     } else {
         /* "37 bytes written", or "Blank, all bytes FF" */
         const uint16_t used = g.sec_used[entry - SEC_FIRST];
@@ -626,7 +638,7 @@ static void format_description(uint16_t entry, char *out)
             asset_text(T_SEC_USED, put_u32(out, used), T_SEC_USED_LEN);
             return;
         }
-        description = 12u;
+        description = 16u;
     }
     asset_text(T_DESC + description * T_DESC_STRIDE, out, T_DESC_STRIDE);
 }
@@ -641,7 +653,7 @@ static uint8_t entry_type(uint16_t entry)
         return 1u;
     if (entry == 3u)
         return 2u;
-    if (entry == 2u || entry == 4u || entry == APP_RESERVE_FIRST)
+    if (entry == 2u || entry == 4u)
         return 3u;
     if (entry == 5u)
         return 4u;
@@ -649,8 +661,10 @@ static uint8_t entry_type(uint16_t entry)
         return 5u;
     if (entry >= STATE_FIRST && entry < APP_SLOT_FIRST)
         return 6u;
-    if (entry >= APP_SLOT_FIRST && entry < APP_RESERVE_FIRST)
+    if (entry >= APP_SLOT_FIRST && entry < GOGU_REGION_FIRST)
         return 7u;
+    if (entry >= GOGU_REGION_FIRST && entry < FW_ASSET_FIRST)
+        return 13u;
     if (entry >= FW_ASSET_FIRST && entry < SONIC_FIRST)
         return 9u;
     return 8u;
@@ -667,7 +681,7 @@ static void draw_type_capsule(uint16_t entry, uint8_t line)
 
 static bool entry_is_unused(uint16_t entry)
 {
-    return entry == 2u || entry == 4u || entry == APP_RESERVE_FIRST;
+    return entry == 2u || entry == 4u;
 }
 
 static void draw_ribbon(bool separator, uint8_t line)
@@ -762,7 +776,7 @@ static void draw_status(void)
     char title[T_TITLE_LEN];
     A->status_clear();
     asset_text(T_TITLE, title, T_TITLE_LEN);
-    A->print_inverse(title, 2u, 0u, true, true, 38u);
+    A->print_inverse(title, 2u, 0u, true, true, 2u + (T_TITLE_LEN - 1u) * 4u);
     if (g.function_armed)
         A->asset_read(BMP_F, A->status_line + 70u, BMP_F_LEN);
     A->draw_battery();

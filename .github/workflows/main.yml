@@ -15,12 +15,12 @@ jobs:
     - name: Compile firmware
       run: |
         chmod +x compile-firmware.sh compile-app.sh
-        ./compile-firmware.sh GOGUFW-5.0.0
+        ./compile-firmware.sh GOGUFW-5.0.2
         ./compile-firmware.sh All
 
     - name: Compile GOGUFW release overlays
       run: |
-        ./compile-app.sh aprsedit aprsrx aprstx search
+        ./compile-app.sh aprsedit aprsrx aprstx search fm fmmemory acarsrx sysinfo flashmap
 
     - name: Upload artifacts
       uses: actions/upload-artifact@v4

@@ -1,6 +1,6 @@
-# GOGUFW UV-K1 / UV-K5 V3 Messenger CHIRP module v5.0.0
+# GOGUFW UV-K1 / UV-K5 V3 Messenger CHIRP module v5.0.2
 # Release build: 2026-11-24
-# GOGUFW 5.0.0 / F4HWN Fusion 7.0.0 memory layout.
+# GOGUFW 5.0.2 / F4HWN Fusion 7.0.0 memory layout.
 # Matches the GOGUFW external-flash EEPROM aliases:
 #   FM names: 0x00D000 alias -> firmware flash 0x013000
 #   Messenger/Call config: 0x00E000 alias -> firmware flash 0x012000
@@ -63,7 +63,7 @@ DEBUG_SHOW_OBFUSCATED_COMMANDS = False
 DEBUG_SHOW_MEMORY_ACTIONS = False
 
 # TODO: remove the driver version when it's in mainline chirp
-DRIVER_VERSION = "GOGUFW UV-K1 / UV-K5 V3 CHIRP driver v5.0.0-r2 (2026-11-27)"
+DRIVER_VERSION = "GOGUFW UV-K1 / UV-K5 V3 CHIRP driver v5.0.2 (2026-12-06)"
 FIRMWARE_VERSION_UPDATE = "https://github.com/Gogu-Qs/GOGUFW-UV-K1-Messenger/releases"
 CHIRP_DRIVER_VERSION_UPDATE = "https://github.com/Gogu-Qs/GOGUFW-UV-K1-Messenger/releases"
 
@@ -393,7 +393,7 @@ u8 __UNUSED13:1,
    ENABLE_FLASHLIGHT:1;
 } BUILD_OPTIONS;
 
-u8 __UNUSED14;
+u8 keypad_lock_scope;
 u8 __UNUSED15;
 
 u8 set_off_tmr:7,
@@ -401,7 +401,7 @@ set_tmr:1;
 
 u8 set_gui:1,
 set_met:1,
-set_lck:1,
+__UNUSED_LOCK_BIT:1,
 set_inv:1,
 set_contrast:4;
 
@@ -850,6 +850,7 @@ KEY_ACTION_SETTINGS = frozenset((
 # list when an option is hidden from the UI.
 assert len(KEYACTIONS_LIST) == 31
 assert KEYACTIONS_LIST[12] == "RX MODE"
+assert KEYACTIONS_LIST[14] == "PTT MODE"
 assert KEYACTIONS_LIST[25:29] == ["MESSENGER", "HEARD", "CALL TX", "RF LOG LITE"]
 
 MIC_GAIN_LIST = ["+1.5dB", "+4.0dB", "+8.0dB", "+12.0dB", "+16.0dB", "+20.0dB", "+24.0dB", "+28.0dB", "+31.5dB"]
@@ -1308,7 +1309,7 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
     """Quansheng UV-K1 / UV-K5 V3 running GOGUFW."""
     VENDOR = "Quansheng"
     MODEL = "UV-K1 / UV-K5 V3 GOGUFW Messenger"
-    VARIANT = "5.0.0"
+    VARIANT = "5.0.2"
     BAUD_RATE = 38400
     NEEDS_COMPAT_SERIAL = False
     FIRMWARE_VERSION = ""
@@ -2125,7 +2126,7 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
 
             # set lck f4hwn
             elif elname == "set_lck":
-                _mem.set_lck = int(element.value)
+                _mem.keypad_lock_scope = int(element.value) << 1
 
             # set met f4hwn
             elif elname == "set_met":
@@ -2301,8 +2302,6 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
 
 # add menu firmware with version and option display if version 3.0 and up
         ValFirm = "Firmware : " + self.FIRMWARE_VERSION
-        Compair1 = "GOGUFW v5.0.0"
-
         if self.FIRMWARE_VERSION == "":
             ValFirm = "Firmware : Only when read from the radio "
 
@@ -2747,7 +2746,8 @@ class UVK5RadioEgzumer(chirp_common.CloneModeRadio):
                               '* OFF : black text (default)\n' + \
                               '* ON : light text')
         # Set_lck, uses
-        tmpsetlck = list_def(_mem.set_lck, SET_LCK_LIST, 0)
+        scope = int(_mem.keypad_lock_scope)
+        tmpsetlck = (scope >> 1) if scope < 4 else 0
         val = RadioSettingValueList(SET_LCK_LIST, SET_LCK_LIST[tmpsetlck])
         SetLckSetting = RadioSetting("set_lck", "Lock PTT Key When Keypad Is Locked (SetLck)", val)
         SetLckSetting.set_doc('SetLck: When the keypad is locked, lock also the PTT key')

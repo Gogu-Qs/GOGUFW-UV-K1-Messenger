@@ -293,33 +293,11 @@ static void K5VIEWER_Chunk(uint8_t chunkIdx, uint8_t *dest)
     }
 }
 
-void K5VIEWER_Update(bool force)
+/* Keep frame-building locals off the stack when no viewer is connected.
+ * Overlay render callbacks share the decoder's already-deep stack. */
+__attribute__((noinline))
+static void K5VIEWER_UpdateFrame(bool force)
 {
-#ifdef ENABLE_AIRCOPY_UART
-    if (gAircopyState == AIRCOPY_TRANSFER && AIRCOPY_UsesUart())
-        return;
-#endif
-
-    if (K5VIEWER_IsLocked())
-        return;
-
-    if (keepAlive > 0) {
-        if (--keepAlive == 0) {
-            // Connection just lost → reset state for next reconnection
-            wasConnected = false;
-            hasConnectionPing = false;
-            previousStateFlags = 0xFF;
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_K5VIEWER
-            gSerialViewerFeatures = 0;
-            rfLogSent = false;
-            rfLogHistoryBefore = RXTX_LOG_K5VIEWER_HISTORY_START;
-#endif
-            return;
-        }
-    } else {
-        return;
-    }
-
     // Connection is alive — detect reconnection and force full frame
     if (!wasConnected) {
         force = true;
@@ -413,4 +391,30 @@ void K5VIEWER_Update(bool force)
 
     previousStateFlags = stateFlags;
     wasConnected = true;
+}
+
+void K5VIEWER_Update(bool force)
+{
+#ifdef ENABLE_AIRCOPY_UART
+    if (gAircopyState == AIRCOPY_TRANSFER && AIRCOPY_UsesUart())
+        return;
+#endif
+
+    if (!keepAlive || K5VIEWER_IsLocked())
+        return;
+
+    if (--keepAlive == 0) {
+        // Connection just lost → reset state for next reconnection
+        wasConnected = false;
+        hasConnectionPing = false;
+        previousStateFlags = 0xFF;
+#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG_K5VIEWER
+        gSerialViewerFeatures = 0;
+        rfLogSent = false;
+        rfLogHistoryBefore = RXTX_LOG_K5VIEWER_HISTORY_START;
+#endif
+        return;
+    }
+
+    K5VIEWER_UpdateFrame(force);
 }

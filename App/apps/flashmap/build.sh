@@ -2,8 +2,8 @@
 set -euo pipefail
 
 APP="$(basename "$PWD")"
-APP_NAME="FlashMap"
-APP_VER="1.3"
+APP_NAME="FlashMap GOGU"
+APP_VER="1.3.1"
 APP_API_MIN=3
 APP_VMA=${APP_VMA:-0x20000280}
 OUT="${APP_NAME// /}"

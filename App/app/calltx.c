@@ -51,25 +51,56 @@ static void preview_begin(void)
     SYSTEM_DelayMs(60u);
 }
 
-static void preview_note(uint16_t hz, uint16_t ms)
+typedef struct {
+    KEY_Code_t previous;
+    bool released;
+} PreviewInput;
+
+static KEY_Code_t preview_delay(uint16_t ms, PreviewInput *input)
+{
+    while (ms) {
+        SYSTEM_DelayMs(10u);
+        ms -= 10u;
+        const KEY_Code_t key = KEYBOARD_Poll();
+        if (key == input->previous) {
+            if (key == KEY_INVALID)
+                input->released = true;
+            else if (input->released &&
+                     (key == KEY_UP || key == KEY_DOWN || key == KEY_MENU || key == KEY_EXIT))
+                return key;
+        }
+        input->previous = key;
+    }
+    return KEY_INVALID;
+}
+
+static KEY_Code_t preview_note(uint16_t hz, uint16_t ms, PreviewInput *input)
 {
     BK4819_WriteRegister(BK4819_REG_71, tone_reg(hz));
     BK4819_ExitTxMute();
-    SYSTEM_DelayMs(ms);
+    const KEY_Code_t key = preview_delay(ms, input);
     BK4819_EnterTxMute();
+    return key;
 }
 
-static void preview_end(void)
+static void preview_end(KEY_Code_t key)
 {
     AUDIO_AudioPathOff();
     BK4819_TurnsOffTones_TurnsOnRX();
     RADIO_SelectVfos();
     RADIO_SetupRegisters(true);
+    if (key == KEY_MENU || key == KEY_EXIT) {
+        uint8_t released = 0;
+        do {
+            SYSTEM_DelayMs(10u);
+            released = KEYBOARD_Poll() == KEY_INVALID ? released + 1u : 0u;
+        } while (released < 2u);
+    }
 }
 
-void CALLTX_Preview(uint8_t tone)
+KEY_Code_t CALLTX_Preview(uint8_t tone)
 {
-    if (tone >= 5u || gCurrentFunction == FUNCTION_TRANSMIT) return;
+    if (tone >= 5u || gCurrentFunction == FUNCTION_TRANSMIT || FUNCTION_IsRx()) return KEY_INVALID;
     CallNote runtime_notes[sizeof(notes) / sizeof(notes[0])];
     CallMelody melody;
     FW_ASSETS_COPY(runtime_notes, notes);
@@ -78,35 +109,46 @@ void CALLTX_Preview(uint8_t tone)
     MSG_RF_HardRestoreVoicePath();
 #endif
     preview_begin();
+    PreviewInput input = {.previous = KEY_0};
+    KEY_Code_t key;
     uint16_t elapsed = 0u;
+    uint8_t i = 0u;
     do {
-        for (uint8_t i = 0; i < melody.count; i++) {
-            const CallNote *n = &runtime_notes[melody.first + i];
-            preview_note(n->hz, (uint16_t)n->on_10ms * 10u);
-            SYSTEM_DelayMs((uint16_t)n->off_10ms * 10u);
-            elapsed += (uint16_t)(n->on_10ms + n->off_10ms) * 10u;
-        }
-    } while (elapsed < 1200u);
-    preview_end();
+        const CallNote *n = &runtime_notes[melody.first + i];
+        key = preview_note(n->hz, (uint16_t)n->on_10ms * 10u, &input);
+        if (key != KEY_INVALID)
+            break;
+        key = preview_delay((uint16_t)n->off_10ms * 10u, &input);
+        elapsed += (uint16_t)(n->on_10ms + n->off_10ms) * 10u;
+        if (++i == melody.count)
+            i = 0u;
+    } while (key == KEY_INVALID && elapsed < 1200u);
+    preview_end(key);
+    return key;
 }
 
-void CALLTX_PreviewRoger(uint8_t mode)
+KEY_Code_t CALLTX_PreviewRoger(uint8_t mode)
 {
     if (mode == ROGER_MODE_OFF || mode > ROGER_MODE_MDC ||
-        gCurrentFunction == FUNCTION_TRANSMIT) return;
+        gCurrentFunction == FUNCTION_TRANSMIT || FUNCTION_IsRx())
+        return KEY_INVALID;
 #ifdef ENABLE_MESSENGER
     MSG_RF_HardRestoreVoicePath();
 #endif
     preview_begin();
+    PreviewInput input = {.previous = KEY_0};
+    KEY_Code_t key = KEY_INVALID;
     if (mode == ROGER_MODE_ROGER) {
-        preview_note(1540u, 80u);
-        preview_note(1310u, 80u);
+        key = preview_note(1540u, 80u, &input);
+        if (key == KEY_INVALID)
+            key = preview_note(1310u, 80u, &input);
     } else {
         const uint32_t pattern = 0x2D6B5u;
-        for (uint8_t i = 0; i < 18u; i++)
-            preview_note((pattern & (1u << i)) ? 1800u : 1200u, 10u);
+        for (uint8_t i = 0; i < 18u && key == KEY_INVALID; i++)
+            key = preview_note((pattern & (1u << i)) ? 1800u : 1200u, 10u, &input);
     }
-    preview_end();
+    preview_end(key);
+    return key;
 }
 
 void CALLTX_Send(void)

@@ -92,11 +92,8 @@ add_subdirectory(Middlewares)
 add_subdirectory(Core)
 add_subdirectory(App)
 
-# GOGUFW carries a large resident compatibility API while artwork, fonts and
-# lookup data live in the external asset pack.  GCC's -Oz keeps the resident
-# code compact enough to leave that API immutable in internal flash (and thus
-# reclaim its former RAM copy for overlay-app stack).  It is applied after the
-# toolchain's Release -Os so this target gets the stricter size optimization.
+# Asset-enabled firmware still has a hard 118 KiB executable budget.
+# Apply GCC's size optimization after the toolchain's Release -Os.
 if(ENABLE_FEAT_F4HWN_FW_ASSETS)
     target_compile_options(${EXE_NAME} PRIVATE -Oz)
 endif()
@@ -130,8 +127,9 @@ if(ENABLE_LTO)
     # to an implicit, serial LTO driven by the link-line options only.
     target_compile_options(${EXE_NAME} PRIVATE -flto=auto)
     target_link_options(${EXE_NAME} PRIVATE -flto=auto)
-    if("${TARGET}" STREQUAL "gogufw.5.0.0")
-        target_link_options(${EXE_NAME} PRIVATE -flto-partition=one)
+    if("${TARGET}" MATCHES "^gogufw[.]")
+        target_link_options(${EXE_NAME} PRIVATE -flto-partition=one -fno-inline-small-functions -fno-reorder-blocks)
+        target_compile_options(${EXE_NAME} PRIVATE -fno-inline-small-functions -fno-reorder-blocks)
     endif()
     # The multiboot RAM stub must stay a plain object: check_mb_ramfunc.cmake
     # inspects its .MBRamFunc input section in the map, and LTO would merge

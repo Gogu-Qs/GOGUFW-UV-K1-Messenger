@@ -59,6 +59,10 @@ else()
     target_sources(App INTERFACE app/scanner.c ui/scanner.c)
 endif()
 
+if("${TARGET}" MATCHES "^gogufw[.]")
+    set_source_files_properties(ui/helper.c PROPERTIES COMPILE_OPTIONS "-Oz")
+    target_compile_definitions(App INTERFACE ENABLE_GOGUFW_SYSINFO_QR)
+endif()
 
 macro(enable_feature feature)
     if(${feature})

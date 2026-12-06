@@ -29,6 +29,10 @@ addresses and all partitions are aligned to the 4 KiB erase-sector size.
 | `0x1CA000` | `0x1DDFFF` | 80 KiB | F4HWN v7 per-firmware UI assets, 5 x 16 KiB |
 | `0x1DE000` | `0x1FFFFF` | 136 KiB | Sonic 4K interoperability reserve; never use |
 
+The read-only `FlashMapGOGU.app` overlay shows five separate GOGUFW
+cards between the public app slots and the firmware assets. Key **9** jumps
+directly to **MESSENGER**, the full Message Vault allocation.
+
 The private area begins exactly after the current 64 public app slots. The
 firmware must pin the public app count to 64 and statically assert that the end
 of the GOGUFW guard area is no higher than `MB_ASSET_REGION_BASE`.

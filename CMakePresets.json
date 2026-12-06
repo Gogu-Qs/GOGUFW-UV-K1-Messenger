@@ -182,13 +182,14 @@
             }
         },
         {
-            "name": "GOGUFW-5.0.0",
+            "name": "GOGUFW-5.0.2",
             "inherits": "Fusion",
             "cacheVariables": {
                 "AUTHOR_STRING_2": "GOGUFW",
-                "VERSION_STRING_2": "v5.0.0",
+                "VERSION_STRING_2": "v5.0.2",
                 "EDITION_STRING": "GOGUFW",
                 "ENABLE_MESSENGER": true,
+                "ENABLE_FEAT_F4HWN_ACTION_PICKER": false,
                 "ENABLE_TX1750": false,
                 "ENABLE_REGA": false,
                 "ENABLE_GOGUFW_DTMF_LIVE": false,
@@ -196,7 +197,7 @@
                 "ENABLE_FEAT_F4HWN_GMRS_FRS_MURS": false,
                 "ENABLE_GOGUFW_CALLTX": true,
                 "ENABLE_GOGUFW_SCRAMBLER": true,
-                "ENABLE_FEAT_F4HWN_QRCODE": true,
+                "ENABLE_FEAT_F4HWN_QRCODE": false,
                 "ENABLE_FEAT_F4HWN_MEM": true,
                 "ENABLE_FEAT_F4HWN_LOGO_SAV": false,
                 "ENABLE_FEAT_F4HWN_SCAN_PROGRESS": false,
@@ -207,7 +208,7 @@
                 "ENABLE_FEAT_F4HWN_RXTX_LOG_WRAP": false,
                 "ENABLE_FEAT_F4HWN_RXTX_LOG_K5VIEWER": false,
                 "ENABLE_GOGUFW_RF_LOG_LITE": true,
-                "TARGET": "gogufw.5.0.0"
+                "TARGET": "gogufw.5.0.2"
             }
         }
     ],
@@ -225,8 +226,8 @@
             "configurePreset": "Service"
         },
         {
-            "name": "GOGUFW-5.0.0",
-            "configurePreset": "GOGUFW-5.0.0"
+            "name": "GOGUFW-5.0.2",
+            "configurePreset": "GOGUFW-5.0.2"
         }
     ]
 }

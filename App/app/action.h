@@ -63,6 +63,8 @@ void ACTION_SwitchDemodul(void);
 extern uint8_t gActionPickerKey;
 extern uint8_t gActionPickerSelection[2];
 extern uint8_t gActionPickerTimeout_500ms;
+uint8_t ACTION_PickerStep(uint8_t action, bool backwards);
+void ACTION_PickerOpen(uint8_t key);
 bool ACTION_PickerProcessKey(KEY_Code_t key, bool isPressed, bool isHeld);
 #endif
 bool ACTION_IsAvailable(uint8_t action);

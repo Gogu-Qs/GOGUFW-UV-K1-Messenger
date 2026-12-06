@@ -277,7 +277,7 @@ static void remove_idx(MsgIndex *idx, uint8_t *count, uint8_t pos)
     for (uint8_t i = pos; i + 1u < *count; i++) idx[i] = idx[i + 1u];
     --*count;
 }
-static void index_rec(const RecordHeader *h, uint32_t address)
+static void index_rec(const RecordHeader *h, uint32_t address, uint16_t age)
 {
     MsgIndex *idx = h->kind == REC_INBOX ? inbox : outbox;
     uint8_t *count = h->kind == REC_INBOX ? &inbox_count : &outbox_count;
@@ -287,7 +287,7 @@ static void index_rec(const RecordHeader *h, uint32_t address)
     if (pos >= 0) { idx[pos].address = address; return; }
     if (*count == cap) --*count;
     for (int i = *count; i > 0; i--) idx[i] = idx[i - 1];
-    idx[0].address = address; idx[0].age = 0u; ++*count;
+    idx[0].address = address; idx[0].age = age; ++*count;
 }
 static uint32_t write_record(uint32_t address, uint32_t object, uint8_t kind,
                              uint8_t flags, const void *payload, uint8_t len)
@@ -356,7 +356,7 @@ static void scan(void)
             !read_record(address, &h, &payload, sizeof(payload))) break;
         if (h.kind == REC_CONFIG) { memcpy(&cfg, &payload, sizeof(cfg)); config_seen = true; }
         else if (h.kind == REC_DRAFT) memcpy(drafts[h.object_id], &payload, sizeof(drafts[0]));
-        else { index_rec(&h, address); if (h.object_id >= next_object) next_object = h.object_id + 1u; }
+        else { index_rec(&h, address, MSG_AGE_OLD); if (h.object_id >= next_object) next_object = h.object_id + 1u; }
         if ((uint16_t)(h.sequence + 1u) > next_seq) next_seq = h.sequence + 1u;
         address += rec_size(h.length);
     }
@@ -477,7 +477,7 @@ bool MSG_STORE_AddInboxMessage(const char *text, const char *from, const char *t
     MSG_InboxMessage_t m; memset(&m, 0, sizeof(m)); m.used = true; m.unread = unread; m.id = id;
     strncpy(m.from, from && from[0] ? from : "UVK1", MSG_CALLSIGN_LEN); strncpy(m.text, text ? text : "TEST", MSG_TEXT_LEN);
     const uint32_t object = next_object++, address = append(object, REC_INBOX, 0u, &m, sizeof(m));
-    RecordHeader h = {REC_MAGIC, object, 0u, REC_INBOX, 0u, sizeof(m), 0u, 0u}; index_rec(&h, address);
+    RecordHeader h = {REC_MAGIC, object, 0u, REC_INBOX, 0u, sizeof(m), 0u, 0u}; index_rec(&h, address, 0u);
     gUpdateStatus = gUpdateDisplay = true; if (unread && gMessengerConfig.msg_beep) gBeepToPlay = BEEP_MESSAGE_ALERT_FORCE;
     return true;
 }
@@ -498,7 +498,7 @@ bool MSG_STORE_AddOutboxMessage(const char *text, const char *from, const char *
     m.used = true; m.status = MSG_STATUS_PENDING; m.id = id;
     strncpy(m.to, to && to[0] ? to : "ALL", MSG_CALLSIGN_LEN); strncpy(m.text, text ? text : "TEST", MSG_TEXT_LEN);
     const uint32_t object = next_object++, address = append(object, REC_OUTBOX, 0u, &m, sizeof(m));
-    RecordHeader h = {REC_MAGIC, object, 0u, REC_OUTBOX, 0u, sizeof(m), 0u, 0u}; index_rec(&h, address);
+    RecordHeader h = {REC_MAGIC, object, 0u, REC_OUTBOX, 0u, sizeof(m), 0u, 0u}; index_rec(&h, address, 0u);
     return true;
 }
 void MSG_STORE_SetOutboxStatusById(uint16_t id, uint8_t status)
@@ -560,8 +560,8 @@ bool MSG_STORE_HasUnread(void)
 }
 void MSG_STORE_AgeOneSecond(void)
 {
-    for (uint8_t i = 0; i < inbox_count; i++) if (inbox[i].age != 0xFFFFu) ++inbox[i].age;
-    for (uint8_t i = 0; i < outbox_count; i++) if (outbox[i].age != 0xFFFFu) ++outbox[i].age;
+    for (uint8_t i = 0; i < inbox_count; i++) if (inbox[i].age < MSG_AGE_OLD - 1u) ++inbox[i].age;
+    for (uint8_t i = 0; i < outbox_count; i++) if (outbox[i].age < MSG_AGE_OLD - 1u) ++outbox[i].age;
 }
 void MSG_STORE_GetCallTx(uint8_t *tone, uint8_t *volume)
 {

@@ -62,8 +62,8 @@ enum {
 
 static void format_age(uint16_t seconds, char *buf, uint8_t len)
 {
-    if (!buf || len == 0u) return;
-    if (seconds < 60u) snprintf(buf, len, "NOW");
+    if (seconds == MSG_AGE_OLD) memcpy(buf, "OLD", sizeof("OLD"));
+    else if (seconds < 60u) memcpy(buf, "NOW", sizeof("NOW"));
     else if (seconds < 3600u) snprintf(buf, len, "%um", (unsigned)(seconds / 60u));
     else snprintf(buf, len, "%uh", (unsigned)(seconds / 3600u));
 }
@@ -79,17 +79,14 @@ static const char *packet_type_short(uint8_t type)
     }
 }
 
-static const char *tx_block_reason_text(void)
-{
-    switch (MSG_RF_LastSendBlockReason()) {
-        case MSG_RF_BLOCK_NO_FSK:       return "NO FSK SELECTED";
-        case MSG_RF_BLOCK_TX_FREQUENCY: return "TX FREQ BLOCKED";
-        case MSG_RF_BLOCK_MODULATION:   return "FM MODE REQUIRED";
-        case MSG_RF_BLOCK_CONFIG:       return "CONFIG IN PROGRESS";
-        case MSG_RF_BLOCK_BATTERY:      return "BATTERY BLOCK";
-        default:                        return "FSK NOT ALLOWED";
-    }
-}
+static const char tx_block_reason[][19] FW_ASSET = {
+    [MSG_RF_BLOCK_NONE] = "FSK NOT ALLOWED",
+    [MSG_RF_BLOCK_NO_FSK] = "NO FSK SELECTED",
+    [MSG_RF_BLOCK_TX_FREQUENCY] = "TX FREQ BLOCKED",
+    [MSG_RF_BLOCK_MODULATION] = "FM MODE REQUIRED",
+    [MSG_RF_BLOCK_CONFIG] = "CONFIG IN PROGRESS",
+    [MSG_RF_BLOCK_BATTERY] = "BATTERY BLOCK",
+};
 
 static void draw_title(const char *s)
 {
@@ -147,15 +144,6 @@ static void msg_draw_small_at_y(const char *s, uint8_t x, uint8_t y, bool invert
     UI_GOGU_PrintSmallAtY(s, x, y, false);
     if (inverted)
         UI_GOGU_InvertBand(y > 0u ? (uint8_t)(y - 1u) : y, 9u);
-}
-
-/* UI_GOGU_PrintSmallAtY uses a six-pixel glyph followed by one blank column.
- * Starting at 128 - 7*n therefore puts the last glyph column at x=126 and
- * leaves exactly the requested one-pixel blank margin at x=127. */
-static uint8_t msg_small_right_x(const char *s)
-{
-    const uint8_t width = (uint8_t)(strlen(s) * (FONT_SMALL_WIDTH + 1u));
-    return width >= 128u ? 0u : (uint8_t)(128u - width);
 }
 
 static void print_line_y(const char *s, uint8_t y, bool sel)
@@ -246,55 +234,55 @@ static void draw_list(void)
         return;
     }
     for (uint8_t row = 0; row < UI_GOGU_CONTENT_ROWS; row++) {
-        uint8_t idx = gMsgScroll + row;
-        char age[5] = { 0 };
+        const uint8_t idx = gMsgScroll + row;
+        const uint8_t y = UI_GOGU_CONTENT_ROW_Y(row);
         if (idx >= count) break;
         if (gMsgScreen == MSG_SCREEN_DRAFTS) {
             char draft[MSG_TEXT_LEN + 1];
             MSG_STORE_GetDraft(idx, draft);
             snprintf(buf, sizeof(buf), "%u %.18s", idx + 1, draft);
-        }
-        else if (gMsgScreen == MSG_SCREEN_OUTBOX) {
-            MSG_OutboxMessage_t message;
-            if (!MSG_STORE_GetOutbox(idx, &message)) break;
-            char st = '?';
-            format_age(message.age_seconds, age, sizeof(age));
-            if (message.status == MSG_STATUS_ACKED) st = '+';
-            else if (message.status == MSG_STATUS_FAILED) st = 'x';
-            buf[0] = st;
-            buf[1] = ' ';
-            uint8_t n = 0u;
-            while (n < sizeof(buf) - 3u && message.text[n]) {
-                buf[2u + n] = message.text[n];
-                ++n;
-            }
-            buf[2u + n] = '\0';
+            msg_draw_small_at_y(buf, 1u, y, false);
         } else {
-            MSG_InboxMessage_t message;
-            if (!MSG_STORE_GetInbox(idx, &message)) break;
-            format_age(message.age_seconds, age, sizeof(age));
-            memset(buf, 0, sizeof(buf));
-            buf[0] = message.unread ? '*' : ' ';
-            uint8_t pos = 1u;
-            while (pos < 7u && message.from[pos - 1u]) {
-                buf[pos] = message.from[pos - 1u];
-                ++pos;
+            enum {
+                TEXT_PITCH = FONT_SMALL_WIDTH + 1u,
+                PREVIEW_GAP = 2u,
+                CALLSIGN_COLS = 6u
+            };
+            union {
+                MSG_OutboxMessage_t sent;
+                MSG_InboxMessage_t inbox;
+            } message;
+            char *preview;
+            char mark[2] = { ' ', '\0' };
+            uint16_t seconds;
+            uint8_t preview_x = FONT_SMALL_WIDTH + PREVIEW_GAP;
+
+            if (gMsgScreen == MSG_SCREEN_OUTBOX) {
+                if (!MSG_STORE_GetOutbox(idx, &message.sent)) break;
+                mark[0] = message.sent.status == MSG_STATUS_ACKED ? '+' :
+                          message.sent.status == MSG_STATUS_FAILED ? 'x' : '?';
+                preview = message.sent.text;
+                seconds = message.sent.age_seconds;
+            } else {
+                if (!MSG_STORE_GetInbox(idx, &message.inbox)) break;
+                mark[0] = message.inbox.unread ? '*' : ' ';
+                // Reserve the same six columns for every callsign.
+                message.inbox.from[CALLSIGN_COLS] = '\0';
+                msg_draw_small_at_y(message.inbox.from, TEXT_PITCH, y, false);
+                preview_x += CALLSIGN_COLS * TEXT_PITCH;
+                preview = message.inbox.text;
+                seconds = message.inbox.age_seconds;
             }
-            while (pos < 8u) buf[pos++] = ' ';
-            for (uint8_t j = 0u; pos < sizeof(buf) - 1u && message.text[j]; j++)
-                buf[pos++] = message.text[j];
-            buf[pos] = '\0';
-        }
-        const uint8_t y = UI_GOGU_CONTENT_ROW_Y(row);
-        if (age[0]) {
-            const uint8_t age_x = msg_small_right_x(age);
-            const uint8_t max_chars = age_x > 2u ? (uint8_t)((age_x - 2u) / (FONT_SMALL_WIDTH + 1u)) : 0u;
-            if (max_chars < sizeof(buf))
-                buf[max_chars] = '\0';
-        }
-        msg_draw_small_at_y(buf, 1u, y, false);
-        if (age[0]) {
-            msg_draw_small_at_y(age, msg_small_right_x(age), y, false);
+
+            char age[5];
+            format_age(seconds, age, sizeof(age));
+            const uint8_t age_x = LCD_WIDTH - strlen(age) * TEXT_PITCH;
+            // Stop at the last complete glyph that leaves the age gap.
+            const uint8_t limit = (age_x - preview_x - PREVIEW_GAP + 1u) / TEXT_PITCH;
+            preview[limit] = '\0';
+            msg_draw_small_at_y(mark, 0u, y, false);
+            msg_draw_small_at_y(preview, preview_x, y, false);
+            msg_draw_small_at_y(age, age_x, y, false);
         }
         if (idx == gMsgCursor)
             UI_GOGU_InvertBand(y > 0u ? (uint8_t)(y - 1u) : y, 9u);
@@ -443,12 +431,14 @@ static void draw_range_menu(void)
 
 static void draw_range_auto(void)
 {
-    const char *items[] = { "OFF", "30 SECONDS", "1 MINUTE", "5 MINUTES", "10 MINUTES" };
+    static const char items[][11] FW_ASSET = { "OFF", "30 SECONDS", "1 MINUTE", "5 MINUTES", "10 MINUTES" };
     draw_title("AUTO CHECK");
     UI_GOGU_DrawDottedSeparator(UI_GOGU_TOP_SEPARATOR_Y);
     for (uint8_t i = 0u; i < 5u; i++) {
         const uint8_t y = (uint8_t)(11u + i * 7u);
-        GUI_DisplaySmallest(items[i], 2u, y, false, true);
+        char item[sizeof(items[0])];
+        FW_ASSETS_STRCPY(item, items, i);
+        GUI_DisplaySmallest(item, 2u, y, false, true);
         if (i == gMsgCursor)
             UI_GOGU_InvertBand(y > 0u ? (uint8_t)(y - 1u) : y, 7u);
     }
@@ -477,7 +467,10 @@ void UI_DisplayMessenger(void)
 
     if (gMsgTxLockNoticeTicks > 0u) {
         /* Floating modal: retain the current screen and cover only its centre. */
-        UI_GOGU_DrawFloatingPopup("TX BLOCKED", tx_block_reason_text());
+        char reason[sizeof(tx_block_reason[0])];
+        const unsigned code = MSG_RF_LastSendBlockReason();
+        FW_ASSETS_STRCPY(reason, tx_block_reason, code < ARRAY_SIZE(tx_block_reason) ? code : 0u);
+        UI_GOGU_DrawFloatingPopup("TX BLOCKED", reason);
     }
 
     ST7565_BlitFullScreen();

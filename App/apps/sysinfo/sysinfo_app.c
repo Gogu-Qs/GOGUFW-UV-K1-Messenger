@@ -456,8 +456,19 @@ static void format_uptime(char *out)
     put_2digits(out, second);
 }
 
+static const char *build_text(const char *value)
+{
+    return value && *value ? value : "--";
+}
+
 static char *put_build_date(char *out, const char *date)
 {
+    if (!date)
+        return put_text(out, "--");
+    for (uint8_t i = 0; i < 11u; ++i)
+        if (!date[i])
+            return put_text(out, "--");
+
     *out++ = date[4] == ' ' ? '0' : date[4];
     *out++ = date[5];
     *out++ = ' ';
@@ -485,8 +496,8 @@ static void format_item_value(uint8_t item, char *out)
         break;
     }
     case 2:  put_build_date(out, g.core.build_date); break;
-    case 3:  put_text(out, g.core.build_time); break;
-    case 4:  put_text(out, g.core.build_commit); break;
+    case 3:  put_text(out, build_text(g.core.build_time)); break;
+    case 4:  put_text(out, build_text(g.core.build_commit)); break;
     case 5:  format_size(out, g.core.flash_used, g.core.flash_total); break;
     case 6:  format_size(out, g.core.ram_used, g.core.ram_total); break;
     case 7:

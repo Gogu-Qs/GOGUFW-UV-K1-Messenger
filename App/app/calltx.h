@@ -3,10 +3,11 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "driver/keyboard.h"
 
 extern bool gCallToneTxActive;
 void CALLTX_Send(void);
-void CALLTX_Preview(uint8_t tone);
-void CALLTX_PreviewRoger(uint8_t mode);
+KEY_Code_t CALLTX_Preview(uint8_t tone);
+KEY_Code_t CALLTX_PreviewRoger(uint8_t mode);
 
 #endif

@@ -9,9 +9,9 @@
     const char Version[]         = AUTHOR_STRING_2 " " VERSION_STRING_2;
     extern const char DisplayVersion[sizeof(Version)] __attribute__((alias("Version")));
     const char Edition[]         = EDITION_STRING;
-    const char BuildDate[]       = "";
-    extern const char BuildTime[sizeof(BuildDate)] __attribute__((alias("BuildDate")));
-    extern const char BuildCommit[sizeof(BuildDate)] __attribute__((alias("BuildDate")));
+    const char BuildDate[]       = __DATE__;
+    const char BuildTime[]       = __TIME__;
+    const char BuildCommit[]     = BUILD_COMMIT;
 #else
     const char Version[]      = AUTHOR_STRING VER;
 #endif

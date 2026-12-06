@@ -21,6 +21,9 @@
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
     #include "app/action.h"
 #endif
+#ifdef ENABLE_GOGUFW_CALLTX
+    #include "app/calltx.h"
+#endif
 #include "app/chFrScanner.h"
 #include "app/dtmf.h"
 
@@ -1068,7 +1071,7 @@ void DisplayRSSIBar(const bool now)
     };
 #endif
 
-    if ((gEeprom.KEY_LOCK && gKeypadLocked > 0) || center_line != CENTER_LINE_RSSI)
+    if (UI_UnlockNoticeActive() || center_line != CENTER_LINE_RSSI)
         return;     // display is in use
 
     if (gCurrentFunction == FUNCTION_TRANSMIT ||
@@ -1389,6 +1392,7 @@ static void UI_MAIN_DrawFullWatchPriorities(void)
     if (gEeprom.DUAL_WATCH != DUAL_WATCH_FULL ||
         (gCurrentFunction != FUNCTION_FOREGROUND &&
          gCurrentFunction != FUNCTION_POWER_SAVE) ||
+        UI_UnlockNoticeActive() ||
         gScanStateDir != SCAN_OFF ||
         gCssBackgroundScan)
         return;
@@ -1470,10 +1474,8 @@ bool UI_DisplayActionPicker(void)
 
     UI_DisplayClear();
     const uint8_t selection = gActionPickerSelection[gActionPickerKey - 1];
-    uint8_t previous = selection - 1;
-    uint8_t next = selection + 1;
-    if (previous == 0) previous = SIDEFUNCTION_COUNT - 1;
-    if (next >= SIDEFUNCTION_COUNT) next = 1;
+    const uint8_t previous = ACTION_PickerStep(selection, true);
+    const uint8_t next = ACTION_PickerStep(selection, false);
     UI_PrintActionPickerLabel(previous, 1, false);
     UI_PrintActionPickerLabel(selection, 2, true);
     UI_PrintActionPickerLabel(next, 4, false);
@@ -1714,8 +1716,12 @@ void UI_DisplayMain(void)
                 if (activeTxVFO == vfo_num)
                 {   // show the TX symbol
                     mode = VFO_MODE_TX;
-                    //UI_PrintStringSmallBold("TX", 8, 0, line);
-                    GUI_DisplaySmallest("TX", 10, line == 0 ? 1 : 33, false, true);
+                    const char *txLabel = "TX";
+#ifdef ENABLE_GOGUFW_CALLTX
+                    if (gCallToneTxActive)
+                        txLabel = "CALLTX";
+#endif
+                    GUI_DisplaySmallest(txLabel, 10, line == 0 ? 1 : 33, false, true);
 
                 }
             }
@@ -2386,7 +2392,7 @@ void UI_DisplayMain(void)
             UI_PrintStringSmallNormal("DTMF", LCD_WIDTH + 78, 0, line + 1);
 #endif
 
-#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
+#ifndef ENABLE_FEAT_F4HWN
         // show the audio scramble symbol
         if (vfoInfo->SCRAMBLING_TYPE > 0 && gSetting_ScrambleEnable)
             UI_PrintStringSmallNormal("SCR", LCD_WIDTH + 106, 0, line + 1);
@@ -2417,7 +2423,7 @@ void UI_DisplayMain(void)
                                    LCD_WIDTH - VFO_ROGER_ICON_X);
             }
 #ifdef ENABLE_GOGUFW_SCRAMBLER
-            if (vfoInfo->SCRAMBLING_TYPE > 0 && gSetting_ScrambleEnable)
+            if (mod == MODULATION_FM && vfoInfo->SCRAMBLING_TYPE > 0)
                 GUI_DisplaySmallest("S", VFO_SCRAMBLER_TEXT_X,
                                     line == 0 ? 17 : 49, false, true);
 #endif

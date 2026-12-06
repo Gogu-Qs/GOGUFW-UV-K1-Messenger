@@ -20,6 +20,9 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+#include "apps/app_api.h"
+#endif
 
 enum
 {
@@ -37,6 +40,9 @@ extern uint16_t VCP_ReadIndex;   /* the command parser's VCP_RxBuf read index */
 #endif
 void UART_HandleCommand(uint32_t Port);
 void UART_ServiceCommands(void);
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+app_api_t *UART_OverlayApiWorkspace(void);
+#endif
 #ifdef ENABLE_AIRCOPY_UART
 void UART_SendAircopy(const uint16_t *data, uint8_t words);
 #endif

@@ -432,7 +432,7 @@ void RADIO_ConfigureChannel(const unsigned int VFO, const unsigned int configure
         pVfo->StepFrequency = gStepFrequencyTable[tmp];
 
         tmp = data[7];
-#ifndef ENABLE_FEAT_F4HWN
+#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
         if (tmp > (ARRAY_SIZE(gSubMenu_SCRAMBLER) - 1))
             tmp = 0;
         pVfo->SCRAMBLING_TYPE = tmp;
@@ -809,6 +809,19 @@ BK4819_FilterBandwidth_t RADIO_GetAMFilterBandwidth(const VFO_Info_t *pVfo)
     return (pVfo->CHANNEL_BANDWIDTH == BANDWIDTH_WIDE) ? BK4819_FILTER_BW_WIDE : BK4819_FILTER_BW_AM;
 }
 
+void RADIO_ApplyScrambler(const VFO_Info_t *vfo)
+{
+#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
+    if (vfo->Modulation == MODULATION_FM && vfo->SCRAMBLING_TYPE && gSetting_ScrambleEnable) {
+        BK4819_EnableScramble(vfo->SCRAMBLING_TYPE - 1u);
+        return;
+    }
+#else
+    (void)vfo;
+#endif
+    BK4819_DisableScramble();
+}
+
 void RADIO_SetupRegisters(bool switchToForeground)
 {
     BK4819_FilterBandwidth_t Bandwidth = gRxVfo->CHANNEL_BANDWIDTH;
@@ -935,14 +948,7 @@ void RADIO_SetupRegisters(bool switchToForeground)
                     break;
             }
 
-#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
-            if (gRxVfo->SCRAMBLING_TYPE > 0 && gSetting_ScrambleEnable)
-                BK4819_EnableScramble(gRxVfo->SCRAMBLING_TYPE - 1);
-            else
-                BK4819_DisableScramble();
-#else
-                BK4819_DisableScramble();
-#endif
+            RADIO_ApplyScrambler(gRxVfo);
         }
     }
     #ifdef ENABLE_NOAA

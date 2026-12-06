@@ -126,7 +126,7 @@ way to retain the full log.
 
 ## Verification gate for every port batch
 
-- `GOGUFW-5.0.0` firmware builds with the v7 asset pack.
+- The current GOGUFW firmware preset builds with the v7 asset pack.
 - Relevant host/unit tests pass.
 - Flash, RAM and firmware-asset usage are recorded.
 - Published overlay API offsets and v7 app compatibility remain unchanged.

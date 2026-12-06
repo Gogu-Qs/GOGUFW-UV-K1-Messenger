@@ -1,5 +1,79 @@
 # Changelog
 
+## GOGUFW 5.0.2
+
+### Keypad lock, Spectrum and Messenger
+
+- Restore long F to lock and unlock Messenger, HEARD, Range Check and both
+  FM apps, including after automatic locking. Keep the original one-line
+  floating notice and suppress the blocked key's hold and release actions.
+- Block assigned side-key actions while locked. Use **SetLck** to choose
+  whether PTT is locked as well. Keep the PTT preference in previously saved
+  settings and expose it in the matching CHIRP module.
+- Use short MENU on the Spectrum graph to switch between VFO and Memory.
+  Keep long MENU for reset and the listening MENU for LNA/PGA controls.
+- Restore the Scrambler **S** between the FSK and Roger marks when FM
+  scrambler is enabled on the displayed channel.
+- Label Inbox and Sent messages loaded after reboot **OLD**. Keep live ages
+  for the current session. Reserve six callsign columns in Inbox and leave
+  two pixels between the prefix, preview and age fields in both lists.
+- Disable Action Picker in the GOGUFW preset to fit these fixes within
+  internal flash. F1, F2 and long MENU assignments remain available in the
+  radio menu.
+
+### APRS Map backlight and MENU updates
+
+- Reapply the current backlight output when a key or overlay exit requests the same brightness. Restart PWM DMA even when its timer is already running.
+- Share the idle firmware command workspace with the modal overlay API table. UART and USB receive rings remain independent, and heavy overlays gain 264 bytes of measured stack margin in this build.
+
+- Allow APRS Map 2.5.1 and 2.5.6 to update the shared APRS TX position fields without changing the GOGUFW frequency and power fields.
+- Stage overlay configuration before writing it. When the live stack margin is too small for the journal, commit on normal app exit.
+- Skip Live Viewer frame construction when no viewer is connected, reducing stack use on overlay redraws.
+
+### Radio and menus
+
+- Apply Scrambler changes to the active channel without saving pending channel edits. The explicit channel save persists the Scrambler setting, which is reloaded with that memory.
+- Apply Step changes immediately to the active VFO or MR channel.
+- Restore UP/DOWN, MENU and EXIT interruption for local CALLTX and Roger/MDC previews.
+
+### Broadcast FM and overlay apps
+
+- Restore the paired GOGUFW FM VFO and FM Memory builds. F+0 opens the last-used mode when both apps are installed.
+- Restore the selected-channel display during an interruption and resume Broadcast FM five seconds after receive ends. Restore the short retune guard against false squelch openings.
+- Restore the distinct **ACARS RX GOGU** app and its temporary 131.725 MHz AM tuning.
+- Set the standalone SystemInfo application's CODE and WIKI QR codes to the GOGUFW repository and wiki.
+- Reclaim overlay stack space by reading menu setting descriptors from firmware assets as needed and sharing the command decoding buffer between UART and USB. Each transport keeps its receive ring and cursor. This addresses the low stack margin seen with APRS Map 2.5.1. Physical-radio verification is pending.
+
+### System information
+
+- Restore the build date, build time and source commit in resident SysInf and SystemInfo.
+- Keep CODE and WIKI in SystemInfo only. The firmware supplies GOGUFW QR assets to SystemInfo apps with the verified 1.3 layout, including the stock app already installed.
+- Display `--` for missing build metadata when the updated SystemInfo app runs on older firmware.
+
+### Included interface and Spectrum improvements
+
+- Label the OP/CL PTT mode switch **PTT MODE** in the side-key and MENU
+  assignment screens and the matching CHIRP module. The stored action ID
+  stays at 14.
+- Restore the **CALLTX** indicator and shorten the Messenger menu category to **Msg**.
+- Restore the floating **UNLOCK KEYBOARD** notice on secondary screens and
+  hide the Full Watch center row while the notice is on the main screen.
+  Restore the row on the next redraw when the notice expires, and show the
+  notice on the initial locked MENU press.
+- Recalibrate the Memory Spectrum scale and receive threshold after a scan
+  list change. Require a held key to be released after a Spectrum screen
+  transition before it can act again. Based on
+  [KLEANFW's list-change fix](https://github.com/AislanJefferson/KLEANFW/commit/3d56ae09)
+  and [key-repeat fix](https://github.com/AislanJefferson/KLEANFW/commit/e52fed0e).
+- Adapt the KLEANFW 0.2.4/0.2.5 VFO Spectrum editor. Key 5 edits the frequency
+  in place over the graph or S-meter, accepts six or seven digits with the
+  fixed decimal point, and ignores held-digit repeats. Confirming a graph
+  frequency recentres the sweep where the band limits permit and recalibrates
+  its scale and RX threshold. In the listening view it retunes only the
+  listening frequency and uses it for the next PTT selection.
+  See [0.2.4](https://github.com/AislanJefferson/KLEANFW/releases/tag/v0.2.4)
+  and [0.2.5](https://github.com/AislanJefferson/KLEANFW/releases/tag/v0.2.5).
+
 ## GOGUFW 5.0.0 (2026-12-06)
 
 This release moves GOGUFW from its 6.3-based line to **F4HWN 7.0.0 Fusion**

@@ -6,6 +6,7 @@
 #include "app/messenger_packet.h"
 #include "app/messenger_ui.h"
 #include "app/generic.h"
+#include "app/common.h"
 #include "app/chFrScanner.h"
 #include "app/scanner.h"
 #ifdef ENABLE_FMRADIO_EMBEDDED
@@ -202,7 +203,7 @@ void MSG_Tick(void)
             gUpdateStatus = true;
         }
         for (uint8_t i = 0; i < MSG_RANGE_MAX_FOUND; i++) {
-            if (gMsgRangeFound[i].used && gMsgRangeFound[i].age_seconds < 0xFFFFu) ++gMsgRangeFound[i].age_seconds;
+            if (gMsgRangeFound[i].used && gMsgRangeFound[i].age_seconds < MSG_AGE_OLD - 1u) ++gMsgRangeFound[i].age_seconds;
         }
         MSG_STORE_AgeOneSecond();
         if (gMsgScreen == MSG_SCREEN_RANGE || gMsgScreen == MSG_SCREEN_INBOX ||
@@ -238,18 +239,16 @@ bool MSG_AutoCheckResultValid(void) { return (s_msgAutoState & MSG_AUTO_RESULT_V
 bool MSG_AutoCheckSuccess(void) { return (s_msgAutoState & MSG_AUTO_SUCCESS) != 0u; }
 bool MSG_RangeReplySilent(void) { return (s_msgAutoState & MSG_AUTO_WAIT) != 0u; }
 
-#ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
-bool MSG_ActionPickerAllowed(void)
+bool MSG_FunctionKeyAllowed(void)
 {
     /* F remains Delete in Inbox/Sent/Read and part of text editing in Compose.
-     * Only screens where short F was unused may arm the action picker. */
+     * Only screens where short F was unused may arm the function key. */
     if (gMsgTxLockNoticeTicks > 0u)
         return false;
 
     return gMsgScreen == MSG_SCREEN_HOME ||
            (gMsgScreen == MSG_SCREEN_RANGE && gMsgRangeStatus != 1u);
 }
-#endif
 
 void MSG_HeardUpdate(const char *callsign, int8_t rssi_dbm, uint8_t packet_type)
 {
@@ -459,7 +458,7 @@ static void range_send_ping(bool automatic)
                                                ~MSG_AUTO_REPLY);
     else s_msgAutoState &= (uint8_t)~(MSG_AUTO_WAIT | MSG_AUTO_REPLY);
     gMsgRangeScroll = 0u;
-    if (gScreenToDisplay == DISPLAY_MESSENGER) UI_DisplayMessenger();
+    if (gScreenToDisplay == DISPLAY_MESSENGER) GUI_DisplayScreen();
     if (!MSG_RF_SendRangePing())
         handle_range_ping_failure(automatic);
 }
@@ -486,6 +485,21 @@ static void auto_check_set(uint8_t interval)
 
 void MSG_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
+    if (Key == KEY_F && bKeyHeld) {
+        if (bKeyPressed)
+            COMMON_KeypadLockToggle();
+        return;
+    }
+    if (MSG_FunctionKeyAllowed() && Key == KEY_F) {
+        if (!bKeyPressed) {
+            gWasFKeyPressed = !gWasFKeyPressed;
+            gKeyInputCountdown = key_input_timeout_500ms;
+            gUpdateStatus = true;
+        }
+        return;
+    }
+    if (gWasFKeyPressed && !bKeyPressed)
+        HideFKeyIcon();
     if (gMsgTxLockNoticeTicks > 0u) {
         if (!bKeyPressed && !bKeyHeld) {
             gMsgTxLockNoticeTicks = 0u;

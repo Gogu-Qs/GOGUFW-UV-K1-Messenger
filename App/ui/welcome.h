@@ -30,7 +30,7 @@ void UI_DisplayLogo(void);
 #ifdef ENABLE_FEAT_F4HWN_QRCODE
 // Draw the embedded GitHub QR code (V4, 33x33) at (origin_x, origin_y).
 // `wiki` selects the wiki URL bitmap, otherwise the repo URL bitmap.
-void UI_DrawQRCode(bool wiki, uint8_t origin_x, uint8_t origin_y);
+void UI_DrawQRCode(bool wiki);
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN_MEM

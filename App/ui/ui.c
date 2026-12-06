@@ -42,6 +42,7 @@
 #ifdef ENABLE_REGA
     #include "app/rega.h"
 #endif
+#include "ui/helper.h"
 #include "ui/inputbox.h"
 #include "ui/main.h"
 #include "ui/menu.h"
@@ -96,6 +97,10 @@ void GUI_DisplayScreen(void)
 {
     if (gScreenToDisplay != DISPLAY_INVALID) {
         UI_DisplayFunctions[gScreenToDisplay]();
+#ifdef ENABLE_FEAT_F4HWN
+        if (gScreenToDisplay != DISPLAY_MAIN)
+            UI_DisplayUnlockKeyboard(0);
+#endif
     }
 }
 

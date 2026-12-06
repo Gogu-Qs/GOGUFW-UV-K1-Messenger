@@ -31,6 +31,7 @@
 #include "fw_assets.h"
 #include "ui/battery.h"
 #include "ui/helper.h"
+#include "ui/inputbox.h"
 #include "ui/main.h"
 
 #ifdef ENABLE_FEAT_F4HWN_SCREENSHOT
@@ -118,7 +119,6 @@ PeakInfo peak;
 ScanInfo scanInfo;
 static KeyboardState kbd = {KEY_INVALID, KEY_INVALID, 0};
 static bool menuKeyPendingShort = false;
-static bool menuKeyLongHandled = false;
 static bool peakPttArmed;
 static bool peakExitPending;
 static uint32_t selectedPeakFrequency;
@@ -138,6 +138,8 @@ typedef struct {
     uint16_t wideSweepRssi[128];
     uint8_t  peakY[128];
     uint8_t  peakAge[64];
+    SpectrumSettings vfoSettings;
+    uint32_t vfoFrequency;
 } SpectrumScratch_t;
 static SpectrumScratch_t *spectrumScratch;
 #define spectrumValidChannels (spectrumScratch->validChannels)
@@ -177,7 +179,7 @@ SpectrumSettings settings = {.stepsCount = STEPS_64,
                              .dbMax = -50};
 
 uint32_t fMeasure = 0;
-uint32_t currentFreq, tempFreq;
+uint32_t currentFreq;
 // Peak hold: tracks the highest Y per column with timed decay
 #define PEAK_HOLD_DELAY  15           // Sweeps before decay starts
 #define PEAK_HOLD_INIT   0xFF         // "no peak" sentinel (same as SPECTRUM_TOPY_SKIP)
@@ -219,8 +221,7 @@ static uint16_t renderTimer = 0;
 
 // Disabling automatic DbMax and squelch trigger settings
 static const bool manualSetFlag = true;
-// Every fresh/reset Spectrum session starts with one RX-free reference cycle.
-// MANUAL freezes the resulting scale/trigger; AUTO may adapt afterwards.
+// A Memory Spectrum list change takes one RX-free reference sweep.
 static bool initialCalibrationPending = false;
 // Manual vertical scale is calibrated once per scan geometry, never per sweep.
 static bool spectrumScaleReady = false;
@@ -268,10 +269,6 @@ static uint16_t rssiSmoothed = 0;
 static uint8_t manualDbMaxTimer = 0;
 #define MANUAL_DBMAX_SWEEPS 2
 uint8_t vfo;
-uint8_t freqInputIndex = 0;
-uint8_t freqInputDotIndex = 0;
-KEY_Code_t freqInputArr[10];
-char freqInputString[11];
 
 uint8_t menuState = 0;
 uint16_t listenT = 0;
@@ -328,7 +325,7 @@ static void LoadSettings()
     // Data[5] ~ Data[7] are free (for the moment...)
 }
 
-static void SaveSettings()
+static void SaveSettings(const SpectrumSettings *vfoSettings)
 {
     uint8_t Data[8] = {0};
     PY25Q16_ReadBuffer(0x00A148, Data, sizeof(Data));
@@ -337,19 +334,19 @@ static void SaveSettings()
     // Counts above 128 appear as 128 to older firmware; v2 reads the full
     // three-bit value from Data[4].
     uint8_t legacySteps = 0u;
-    if (settings.stepsCount < STEPS_128)
-        legacySteps = (uint8_t)(STEPS_128 - settings.stepsCount);
-    Data[0] = (settings.scanStepIndex << 4) | (legacySteps << 2) | settings.listenBw;
+    if (vfoSettings->stepsCount < STEPS_128)
+        legacySteps = (uint8_t)(STEPS_128 - vfoSettings->stepsCount);
+    Data[0] = (vfoSettings->scanStepIndex << 4) | (legacySteps << 2) | vfoSettings->listenBw;
 
     Data[1] = 2u;
 
     // Data[2]: dbMax encoded as (dbMax + 130) / 5
-    Data[2] = (uint8_t)((settings.dbMax + 130) / 5);
+    Data[2] = (uint8_t)((vfoSettings->dbMax + 130) / 5);
 
     // Data[3]: rssiTriggerLevel as uint8_t (0xFF = auto)
-    Data[3] = (settings.rssiTriggerLevel == RSSI_MAX_VALUE) ? 0xFF : (uint8_t)settings.rssiTriggerLevel;
+    Data[3] = (vfoSettings->rssiTriggerLevel == RSSI_MAX_VALUE) ? 0xFF : (uint8_t)vfoSettings->rssiTriggerLevel;
 
-    Data[4] = (uint8_t)settings.stepsCount;
+    Data[4] = (uint8_t)vfoSettings->stepsCount;
 
     PY25Q16_WriteBuffer(0x00A148, Data, sizeof(Data), false);
 }
@@ -469,6 +466,7 @@ void SetState(State state)
 {
     previousState = currentState;
     currentState = state;
+    kbd.counter = 17; // Wait for release before repeating in the new view.
     redrawScreen = true;
     redrawStatus = true;
 }
@@ -699,6 +697,14 @@ static void ClampVfoScanWindow()
         else if (currentFreq > maxStart)
             currentFreq = maxStart;
     }
+}
+
+static void CenterVfoScanWindowOn(uint32_t frequency)
+{
+    const uint32_t halfSpan = GetBW() >> 1;
+    currentFreq = IsCenterMode() ? frequency :
+                  (frequency > halfSpan ? frequency - halfSpan : F_MIN);
+    ClampVfoScanWindow();
 }
 
 static uint16_t SpectrumChannelAt(uint16_t ordinal)
@@ -1010,7 +1016,9 @@ static void ExitToSpectrumPeak()
 
 #ifdef ENABLE_FEAT_F4HWN_SPECTRUM
     if (!spectrumChannelMode)
-        SaveSettings();
+        SaveSettings(&settings);
+    else if (spectrumScratch->vfoFrequency)
+        SaveSettings(&spectrumScratch->vfoSettings);
 #endif
 #ifdef ENABLE_FEAT_F4HWN_RESUME_STATE
     // Peak selection exits Spectrum and returns to the normal radio screen.
@@ -1344,6 +1352,47 @@ static void RearmRuntimeState()
     redrawStatus = true;
 }
 
+static bool EnterMemorySpectrum(void)
+{
+    LoadSpectrumChannels();
+    if (!spectrumChannelCount)
+        return false;
+
+    spectrumChannelMode = true;
+    spectrumDisplayChannel = UINT16_MAX;
+    currentFreq = SpectrumChannelFrequencyAt(0);
+    CacheSpectrumChannel(SpectrumChannelOrdinal(gTxVfo->CHANNEL_SAVE));
+    return true;
+}
+
+static void SwitchSpectrumMode(void)
+{
+    if (spectrumChannelMode) {
+        spectrumChannelMode = false;
+        settings = spectrumScratch->vfoSettings;
+        currentFreq = spectrumScratch->vfoFrequency;
+        if (!currentFreq)
+            CenterVfoScanWindowOn(initialFreq);
+    } else {
+        const uint32_t vfoFrequency = currentFreq;
+        if (!EnterMemorySpectrum())
+            return;
+        spectrumScratch->vfoSettings = settings;
+        spectrumScratch->vfoFrequency = vfoFrequency;
+        settings.rssiTriggerLevel = SPECTRUM_MR_MANUAL_TRIGGER_RSSI;
+        spectrumScanModulation = settings.modulationType;
+        spectrumScanListenBw = settings.listenBw;
+    }
+
+    ToggleRX(false);
+    RADIO_SetModulation(settings.modulationType);
+    spectrumDisplayFreq = GetFStart();
+    RearmRuntimeState();
+    if (!spectrumChannelMode && spectrumScratch->vfoFrequency)
+        settings.dbMax = spectrumScratch->vfoSettings.dbMax;
+    ResetBlacklist();
+}
+
 static void SetScanGeometry(ScanStep step, StepsCount count)
 {
     const bool wasCenter = IsCenterMode();
@@ -1385,7 +1434,7 @@ static void ResetSpectrumToDefaults()
 
 #ifdef ENABLE_FEAT_F4HWN_SPECTRUM
     if (!spectrumChannelMode)
-        SaveSettings();
+        SaveSettings(&settings);
 #endif
 }
 
@@ -1616,84 +1665,18 @@ static void ToggleStepsCount()
     redrawScreen = true;
 }
 
-static void ResetFreqInput()
+static void FreqInput(void)
 {
-    tempFreq = 0;
-    for (int i = 0; i < 10; ++i)
-    {
-        freqInputString[i] = '-';
-    }
-}
-
-static void FreqInput()
-{
-    freqInputIndex = 0;
-    freqInputDotIndex = 0;
-    ResetFreqInput();
+    ToggleRX(false);
+    gInputBoxIndex = 0;
+    INPUTBOX_Append(KEY_INVALID);
     SetState(FREQ_INPUT);
 }
 
-static void UpdateFreqInput(KEY_Code_t key)
+static uint8_t FreqInputDigits(void)
 {
-    if (key != KEY_EXIT && freqInputIndex >= 10)
-    {
-        return;
-    }
-    if (key == KEY_STAR)
-    {
-        if (freqInputIndex == 0 || freqInputDotIndex)
-        {
-            return;
-        }
-        freqInputDotIndex = freqInputIndex;
-    }
-    if (key == KEY_EXIT)
-    {
-        freqInputIndex--;
-        if (freqInputDotIndex == freqInputIndex)
-            freqInputDotIndex = 0;
-    }
-    else
-    {
-        freqInputArr[freqInputIndex++] = key;
-    }
-
-    ResetFreqInput();
-
-    uint8_t dotIndex =
-        freqInputDotIndex == 0 ? freqInputIndex : freqInputDotIndex;
-
-    KEY_Code_t digitKey;
-    for (int i = 0; i < 10; ++i)
-    {
-        if (i < freqInputIndex)
-        {
-            digitKey = freqInputArr[i];
-            freqInputString[i] = digitKey <= KEY_9 ? '0' + digitKey - KEY_0 : '.';
-        }
-        else
-        {
-            freqInputString[i] = '-';
-        }
-    }
-
-    uint32_t base = 100000; // 1MHz in BK units
-    for (int i = dotIndex - 1; i >= 0; --i)
-    {
-        tempFreq += (freqInputArr[i] - KEY_0) * base;
-        base *= 10;
-    }
-
-    base = 10000; // 0.1MHz in BK units
-    if (dotIndex < freqInputIndex)
-    {
-        for (int i = dotIndex + 1; i < freqInputIndex; ++i)
-        {
-            tempFreq += (freqInputArr[i] - KEY_0) * base;
-            base /= 10;
-        }
-    }
-    redrawScreen = true;
+    const uint32_t shown = previousState == STILL ? fMeasure : spectrumDisplayFreq;
+    return shown >= _1GHz_in_KHz && (!gInputBoxIndex || gInputBox[0] < 2) ? 7 : 6;
 }
 
 static void Blacklist()
@@ -2085,7 +2068,16 @@ static int FormatFrequency(uint32_t freq, char *buffer) {
 static void DrawF(uint32_t f)
 {
     f = NormalizeScanFrequency(f);
-    FormatFrequency(f, String);
+    if (currentState == FREQ_INPUT) {
+        const uint8_t mhzDigits = FreqInputDigits() - 3;
+        const char *digits = INPUTBOX_GetAscii();
+        memcpy(String, digits, mhzDigits);
+        String[mhzDigits] = '.';
+        memcpy(String + mhzDigits + 1, digits + mhzDigits, 3);
+        String[mhzDigits + 4] = '\0';
+    } else {
+        FormatFrequency(f, String);
+    }
     if (spectrumChannelMode)
         GUI_DisplaySmallest(String, 41, 1, false, true);
     else
@@ -2111,7 +2103,7 @@ static void DrawF(uint32_t f)
 static void DrawNums()
 {
 
-    if (currentState == SPECTRUM)
+    if ((currentState == FREQ_INPUT ? previousState : currentState) == SPECTRUM)
     {
         if (spectrumChannelMode)
         {
@@ -2422,6 +2414,7 @@ static void OnKeyDown(uint8_t key) {
             CacheSpectrumChannel(0);
             currentFreq = SpectrumChannelFrequencyAt(0);
             RearmRuntimeState();
+            initialCalibrationPending = true;
             ResetBlacklist();
             break;
         }
@@ -2439,10 +2432,6 @@ static void OnKeyDown(uint8_t key) {
         selectedPeakIndex = peak.i;
         TuneToPeak();
         break;
-    case KEY_MENU:
-        if (spectrumChannelMode)
-            break;
-        break;
     case KEY_EXIT:
         if (menuState)
         {
@@ -2451,7 +2440,9 @@ static void OnKeyDown(uint8_t key) {
         }
 #ifdef ENABLE_FEAT_F4HWN_SPECTRUM
         if (!spectrumChannelMode)
-            SaveSettings();
+            SaveSettings(&settings);
+        else if (spectrumScratch->vfoFrequency)
+            SaveSettings(&spectrumScratch->vfoSettings);
 #endif
 #ifdef ENABLE_FEAT_F4HWN_RESUME_STATE
         gEeprom.CURRENT_STATE = 0;
@@ -2464,42 +2455,58 @@ static void OnKeyDown(uint8_t key) {
     }
 }
 
+static void ApplyFreqInput(uint8_t digits)
+{
+    uint32_t frequency = 0;
+    for (uint8_t i = 0; i < digits; ++i)
+        frequency = frequency * 10u + (i < gInputBoxIndex ? gInputBox[i] : 0);
+    frequency *= 100u; // kHz entered, tuning units of 10 Hz.
+    if (frequency < F_MIN)
+        frequency = F_MIN;
+    else if (frequency > F_MAX)
+        frequency = F_MAX;
+
+    gInputBoxIndex = 0;
+    SetState(previousState);
+    if (currentState == SPECTRUM) {
+        CenterVfoScanWindowOn(frequency);
+        spectrumDisplayFreq = frequency;
+        RearmRuntimeState();
+        initialCalibrationPending = true;
+        ResetBlacklist();
+    } else {
+        SetF(frequency);
+        selectedPeakFrequency = fMeasure;
+    }
+}
+
 static void OnKeyDownFreqInput(KEY_Code_t key)
 {
-    switch (key)
-    {
+    switch (key) {
     case KEY_0...KEY_9:
-    case KEY_STAR:
-    case KEY_EXIT:
-        if (freqInputIndex == 0 && key == KEY_EXIT)
-        {
-            SetState(previousState);
-            break;
-        }
-        UpdateFreqInput(key);
+        INPUTBOX_Append(key);
+        if (gInputBoxIndex == FreqInputDigits())
+            ApplyFreqInput(gInputBoxIndex);
         break;
     case KEY_MENU:
-        if (tempFreq < F_MIN || tempFreq > F_MAX)
-        {
-            break;
-        }
-        SetState(previousState);
-        currentFreq = tempFreq;
-        if (currentState == SPECTRUM)
-        {
-            ClampVfoScanWindow();
-            ResetBlacklist();
-            ResetManualSpectrumScale();
-            RelaunchScan();
-        }
-        else
-        {
-            SetF(currentFreq);
+        if (gInputBoxIndex)
+            ApplyFreqInput(FreqInputDigits());
+        break;
+    case KEY_EXIT:
+        if (gInputBoxIndex) {
+            gInputBox[--gInputBoxIndex] = 10;
+        } else {
+            SetState(previousState);
+            if (currentState == SPECTRUM) {
+                ResetPeak();
+                newScanStart = true;
+            }
         }
         break;
     default:
-        break;
+        return;
     }
+    redrawScreen = true;
 }
 
 static void OnKeyDownStill(KEY_Code_t key) {
@@ -2544,8 +2551,6 @@ static void OnKeyDownStill(KEY_Code_t key) {
         break;
     }
 }
-
-static void RenderFreqInput() { UI_PrintString(freqInputString, 2, 127, 0, 8); }
 
 static void RenderStatus()
 {
@@ -2669,18 +2674,10 @@ static void Render()
 {
     UI_DisplayClear();
 
-    switch (currentState)
-    {
-    case SPECTRUM:
-        RenderSpectrum();
-        break;
-    case FREQ_INPUT:
-        RenderFreqInput();
-        break;
-    case STILL:
+    if ((currentState == FREQ_INPUT ? previousState : currentState) == STILL)
         RenderStill();
-        break;
-    }
+    else
+        RenderSpectrum();
 
     // Display blit is done incrementally (one page per tick) — see Tick().
 }
@@ -2710,7 +2707,7 @@ static bool HandleUserInput()
     {
         if (kbd.counter < 16)
             kbd.counter++;
-        else
+        else if (kbd.counter == 16)
             kbd.counter -= 3;
         SYSTEM_DelayMs(20);
     }
@@ -2719,26 +2716,13 @@ static bool HandleUserInput()
         kbd.counter = 0;
     }
 
-    // Spectrum MENU key handling:
-    // - short press => action on release
-    // - long press  => one-shot at counter==16
-    if (currentState == SPECTRUM)
-    {
-        if (kbd.current == KEY_INVALID && kbd.prev == KEY_MENU)
-        {
-            if (menuKeyPendingShort && !menuKeyLongHandled)
-                OnKeyDown(KEY_MENU);
-            menuKeyPendingShort = false;
-            menuKeyLongHandled = false;
-        }
-        else if (kbd.current != KEY_MENU && kbd.prev != KEY_MENU)
-        {
-            menuKeyPendingShort = false;
-            menuKeyLongHandled = false;
-        }
+    if (menuKeyPendingShort && kbd.current != KEY_MENU) {
+        menuKeyPendingShort = false;
+        if (currentState == SPECTRUM && kbd.current == KEY_INVALID)
+            SwitchSpectrumMode();
     }
 
-    if (kbd.counter == 3 || kbd.counter == 16)
+    if (kbd.counter == 3 || (kbd.counter == 16 && currentState != FREQ_INPUT))
     {
         // Follow the normal BLTime rules. EXIT on a dark screen only wakes
         // the display; every other accepted key restarts the countdown.
@@ -2753,14 +2737,9 @@ static bool HandleUserInput()
         if (currentState == SPECTRUM && kbd.current == KEY_MENU)
         {
             if (kbd.counter == 3)
-            {
                 menuKeyPendingShort = true;
-                menuKeyLongHandled = false;
-            }
-            else if (kbd.counter == 16 && !menuKeyLongHandled)
-            {
+            else if (menuKeyPendingShort) {
                 menuKeyPendingShort = false;
-                menuKeyLongHandled = true;
                 ResetSpectrumToDefaults();
             }
             return true;
@@ -2861,6 +2840,13 @@ static void FinalizeCompletedSweep()
     if (!spectrumScaleReady && scanInfo.rssiMin != RSSI_MAX_VALUE)
     {
         settings.dbMin = Rssi2DBm(scanInfo.rssiMin);
+        if (initialCalibrationPending && sweepRssiCount) {
+            // Keep weak bins visible, but set the trigger from the background
+            // across the list instead of the weakest bin or the strongest peak.
+            const uint16_t noise = GetAutoNoiseEstimate();
+            settings.dbMax = clamp(Rssi2DBm(noise) + 45, settings.dbMin + 10, 10);
+            settings.rssiTriggerLevel = noise + autoTriggerMarginRssi[AUTO_SENS_NORMAL];
+        }
         const int highestFloor = settings.dbMax - 10;
         if (settings.dbMin > highestFloor)
             settings.dbMin = highestFloor;
@@ -2869,42 +2855,9 @@ static void FinalizeCompletedSweep()
         redrawStatus = true;
     }
 
-    if (initialCalibrationPending)
-    {
-        // Build a useful initial view from the representative background, not
-        // from the strongest bin (which may already contain a real carrier).
-        const uint16_t noise = GetAutoNoiseEstimate();
-        if (noise != RSSI_MAX_VALUE)
-        {
-            const int noiseDbm = Rssi2DBm(noise);
-            // Anchor the bottom below the weakest value actually seen in the
-            // reference sweep. Average noise alone can put quieter bins below
-            // dbMin, especially for MR channels spanning different bands.
-            int floorDbm = noiseDbm - 5;
-            if (scanInfo.rssiMin != RSSI_MAX_VALUE)
-            {
-                const int measuredFloorDbm = Rssi2DBm(scanInfo.rssiMin) - 3;
-                if (measuredFloorDbm < floorDbm)
-                    floorDbm = measuredFloorDbm;
-            }
-            settings.dbMin = floorDbm;
-            settings.dbMax = noiseDbm + 45;
-            if (settings.dbMax < settings.dbMin + 10)
-                settings.dbMax = settings.dbMin + 10;
-            if (settings.dbMax > 10)
-                settings.dbMax = 10;
-
-            // NORMAL is +20 dB over the measured background. The existing
-            // +2 dB open hysteresis means RX actually opens about 22 dB above
-            // noise. dbMax remains another 25 dB above the trigger so the
-            // threshold line is clearly separated from the top of the graph.
-            settings.rssiTriggerLevel =
-                noise + autoTriggerMarginRssi[AUTO_SENS_NORMAL];
-        }
+    if (initialCalibrationPending) {
         initialCalibrationPending = false;
         preventKeypress = false;
-        redrawScreen = true;
-        redrawStatus = true;
     }
 
     // Auto-adjust dbMax unless the user has overridden it manually.
@@ -3195,7 +3148,7 @@ static void Tick()
         if (!isInitialized)
             return;
     }
-    if (newScanStart)
+    if (newScanStart && currentState != FREQ_INPUT)
     {
         InitScanPosition();
         newScanStart = false;
@@ -3266,35 +3219,32 @@ void APP_RunSpectrum()
     peakExitPending = false;
     selectedPeakFrequency = 0;
     selectedPeakIndex = 0;
+    menuKeyPendingShort = false;
     kbd.current = kbd.prev = KEY_INVALID;
     kbd.counter = 0;
     spectrumDisplayChannel = 0xFFFF;
     spectrumDisplayName[0] = '\0';
     spectrumDisplayFreq = gTxVfo->pRX->Frequency;
 
-    spectrumChannelMode = IS_MR_CHANNEL(gTxVfo->CHANNEL_SAVE);
+    initialFreq = gTxVfo->pRX->Frequency;
+    spectrumScratch->vfoFrequency = 0;
+    settings.modulationType = gTxVfo->Modulation;
+    spectrumScratch->vfoSettings = settings;
+    spectrumList = 0;
+    spectrumChannelMode = false;
+    if (IS_MR_CHANNEL(gTxVfo->CHANNEL_SAVE)
 #ifdef ENABLE_SCAN_RANGES
-    if (gScanRangeStart)
-        spectrumChannelMode = false;
+        && !gScanRangeStart
 #endif
-
-    if (spectrumChannelMode)
-    {
-        // Start with the list assigned to the channel currently on screen.
+    ) {
         spectrumList = gTxVfo->SCANLIST_PARTICIPATION;
-        LoadSpectrumChannels();
-        if (spectrumChannelCount == 0)
-            spectrumChannelMode = false;
+        EnterMemorySpectrum();
     }
 
     if (spectrumChannelMode)
     {
         if (settings.rssiTriggerLevel == RSSI_MAX_VALUE)
             settings.rssiTriggerLevel = SPECTRUM_MR_MANUAL_TRIGGER_RSSI;
-        initialFreq = gTxVfo->pRX->Frequency;
-        currentFreq = SpectrumChannelFrequencyAt(0);
-        spectrumDisplayOrdinal = SpectrumChannelOrdinal(gTxVfo->CHANNEL_SAVE);
-        CacheSpectrumChannel(spectrumDisplayOrdinal);
         #ifdef ENABLE_FEAT_F4HWN_RESUME_STATE
             gEeprom.CURRENT_STATE = 4;
         #endif
@@ -3314,13 +3264,7 @@ void APP_RunSpectrum()
 #endif
     else
     {
-        initialFreq = gTxVfo->pRX->Frequency;
-        const uint32_t halfSpan = (GetStepsCount() / 2u) * GetScanStep();
-        if (IsCenterMode())
-            currentFreq = initialFreq;
-        else
-            currentFreq = initialFreq > halfSpan ? initialFreq - halfSpan : F_MIN;
-        ClampVfoScanWindow();
+        CenterVfoScanWindowOn(initialFreq);
         #ifdef ENABLE_FEAT_F4HWN_RESUME_STATE
             gEeprom.CURRENT_STATE = 4;
         #endif
@@ -3337,7 +3281,7 @@ void APP_RunSpectrum()
     scanStartFromLeft = true;
 
     ToggleRX(true), ToggleRX(false); // hack to prevent noise when squelch off
-    RADIO_SetModulation(settings.modulationType = gTxVfo->Modulation);
+    RADIO_SetModulation(settings.modulationType);
 
 #ifdef ENABLE_FEAT_F4HWN_SPECTRUM
     BK4819_SetFilterBandwidth(settings.listenBw, false);

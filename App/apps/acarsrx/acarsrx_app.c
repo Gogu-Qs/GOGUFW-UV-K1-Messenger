@@ -591,6 +591,10 @@ static void listen(void){
 
 __attribute__((section(".text.entry"),used))
 void app_main(const app_api_t *api){
+    const gogu_api_t *gogu = APP_GoguApi(api);
+    if (!gogu || gogu->level < 5u || !gogu->radio_tune_am)
+        return;
+    gogu->radio_tune_am(13172500u);
     message_t frames[HISTORY];
     message_t *history[HISTORY];
     uint8_t frame[FRAME_MAX];

@@ -28,6 +28,7 @@
 #endif
 #include "app/app.h"
 #include "app/chFrScanner.h"
+#include "app/common.h"
 #include "app/dtmf.h"
 #ifdef ENABLE_FLASHLIGHT
     #include "app/flashlight.h"
@@ -353,6 +354,19 @@ bool APP_IsScreenSaverDisplayed(void)
 #else
     return false;
 #endif
+}
+
+void APP_AutoKeypadLockTick(void)
+{
+    if (gEeprom.AUTO_KEYPAD_LOCK && gKeyLockCountdown && !gDTMF_InputMode &&
+        gScreenToDisplay != DISPLAY_MENU && --gKeyLockCountdown == 0) {
+        gEeprom.KEY_LOCK = true;
+        HideFKeyIcon();
+#ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
+        gActionPickerKey = 0;
+        gUpdateDisplay = true;
+#endif
+    }
 }
 
 /* Modal foreground loops (resident tools and overlay apps) bypass APP_Update()
@@ -2375,16 +2389,7 @@ void APP_TimeSlice500ms(void)
         && !gBeamActive
 #endif
     ) {
-        if (gEeprom.AUTO_KEYPAD_LOCK && gKeyLockCountdown > 0 && !gDTMF_InputMode
-            && gScreenToDisplay != DISPLAY_MENU && --gKeyLockCountdown == 0)
-        {
-            gEeprom.KEY_LOCK = true;     // lock the keyboard
-            gUpdateStatus = true;            // lock symbol needs showing
-#ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
-            gActionPickerKey = 0;
-            gUpdateDisplay = true;
-#endif
-        }
+        APP_AutoKeypadLockTick();
 
         if (exit_menu) {
             gMenuCountdown = 0;
@@ -2570,7 +2575,27 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
     }
 #endif
 
-    if (Key == KEY_EXIT && !BACKLIGHT_IsOn() && gEeprom.BACKLIGHT_TIME > 0)
+#ifdef ENABLE_MESSENGER
+    static bool cancelFExit;
+    if (cancelFExit) {
+        if (Key == KEY_EXIT) {
+            cancelFExit = bKeyPressed;
+            return;
+        }
+        cancelFExit = false;
+    }
+    if (Key == KEY_EXIT && bKeyPressed && !bKeyHeld && gWasFKeyPressed &&
+        !gEeprom.KEY_LOCK && gScreenToDisplay == DISPLAY_MESSENGER &&
+        MSG_FunctionKeyAllowed()) {
+        BACKLIGHT_TurnOn();
+        HideFKeyIcon();
+        cancelFExit = true;
+        return;
+    }
+#endif
+
+    if (Key == KEY_EXIT && !gEeprom.KEY_LOCK && !BACKLIGHT_IsOn() &&
+        gEeprom.BACKLIGHT_TIME > 0)
     {   // just turn the light on for now so the user can see what's what
         BACKLIGHT_TurnOn();
         gBeepToPlay = BEEP_NONE;
@@ -2623,7 +2648,7 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             BACKLIGHT_TurnOn();
         }
 
-        if (Key == KEY_EXIT && bKeyHeld
+        if (Key == KEY_EXIT && bKeyHeld && !gEeprom.KEY_LOCK
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
             && gActionPickerKey == 0
 #endif
@@ -2666,7 +2691,11 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
     bool lowBatPopup = gLowBattery && !gLowBatteryConfirmed &&  gScreenToDisplay == DISPLAY_MAIN;
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
     if (gActionPickerKey != 0 &&
-        (gEeprom.KEY_LOCK || lowBatPopup || gScreenToDisplay != DISPLAY_MAIN))
+        (gEeprom.KEY_LOCK || lowBatPopup || (gScreenToDisplay != DISPLAY_MAIN
+#ifdef ENABLE_MESSENGER
+         && gScreenToDisplay != DISPLAY_MESSENGER
+#endif
+        )))
         gActionPickerKey = 0;
     if (ACTION_PickerProcessKey(Key, bKeyPressed, bKeyHeld))
         goto Skip;
@@ -2693,39 +2722,35 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             return;
         }
 
-        // The ACTIONS restriction only applies when the keypad is actually
-        // locked: this block is also entered for the low battery popup, where
-        // action keys must keep working as before
-        const bool passActionKey = ((gSetting_set_lck & SET_LCK_ACTIONS) == 0 || !gEeprom.KEY_LOCK) &&
-                                   (Key == KEY_SIDE1 || Key == KEY_SIDE2 || (Key == KEY_MENU && bKeyHeld));
-
-        if (Key == KEY_F) { // function/key-lock key
-            if (!bKeyPressed)
-                return;
-
-            if (!bKeyHeld) { // keypad is locked, tell the user
-                AUDIO_PlayBeep(BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL);
-                gKeypadLocked  = 4;      // 2 seconds
-                gUpdateDisplay = true;
-                return;
-            }
+        const bool passActionKey = !gEeprom.KEY_LOCK && (Key == KEY_SIDE1 || Key == KEY_SIDE2);
+        const bool longF = Key == KEY_F && bKeyPressed && bKeyHeld;
+        if (longF && gEeprom.KEY_LOCK) {
+            COMMON_KeypadLockToggle();
+            goto Skip;
         }
-        // KEY_MENU has a special treatment here, because we want to pass hold event to ACTION_Handle
-        // but we don't want it to complain when initial press happens
-        // we want to react on realese instead
-        else if (!passActionKey)
-        {
-            if ((!bKeyPressed || bKeyHeld || (Key == KEY_MENU && bKeyPressed)) && // prevent released or held, prevent KEY_MENU pressed
-                !(Key == KEY_MENU && !bKeyPressed))  // pass KEY_MENU released
-                return;
 
-            // keypad is locked, tell the user
-            AUDIO_PlayBeep(BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL);
-            gKeypadLocked  = 4;          // 2 seconds
-            gUpdateDisplay = true;
+        // Warn on the initial press, including MENU, and consume its hold
+        // and release so a blocked key cannot trigger its long action.
+        if (!longF && !passActionKey &&
+            !(Key == KEY_MENU && !gEeprom.KEY_LOCK && bKeyHeld)) {
+            if (bKeyPressed && !bKeyHeld) {
+                if (!gEeprom.KEY_LOCK)
+                    AUDIO_PlayBeep(BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL);
+                gKeypadLocked = 4; // 2 seconds
+                gUpdateDisplay = true;
+            }
             return;
         }
     }
+
+#if defined(ENABLE_MESSENGER) && defined(ENABLE_FEAT_F4HWN_ACTION_PICKER)
+    if (gScreenToDisplay == DISPLAY_MESSENGER && !gEeprom.KEY_LOCK &&
+        MSG_FunctionKeyAllowed() && gWasFKeyPressed && bKeyPressed && bKeyHeld &&
+        (Key == KEY_SIDE1 || Key == KEY_SIDE2)) {
+        ACTION_PickerOpen(Key == KEY_SIDE1 ? 1u : 2u);
+        goto Skip;
+    }
+#endif
 
     if (Key <= KEY_9 || Key == KEY_F) {
         //if (gScanStateDir != SCAN_OFF || gCssBackgroundScan) { // FREQ/CTCSS/DCS scanning
@@ -2798,14 +2823,7 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 
                     BK4819_ExitDTMF_TX(false);
 
-#ifndef ENABLE_FEAT_F4HWN
-                    if (gCurrentVfo->SCRAMBLING_TYPE == 0 || !gSetting_ScrambleEnable)
-                        BK4819_DisableScramble();
-                    else
-                        BK4819_EnableScramble(gCurrentVfo->SCRAMBLING_TYPE - 1);
-#else
-                        BK4819_DisableScramble();
-#endif
+                    RADIO_ApplyScrambler(gCurrentVfo);
                 }
             }
             else {

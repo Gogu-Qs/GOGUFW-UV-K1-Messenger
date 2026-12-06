@@ -419,7 +419,9 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
     gSetting_500TX             = (Data[4] < 2) ? Data[4] : false;
 #endif
     gSetting_350EN             = (Data[5] < 2) ? Data[5] : true;
-#ifdef ENABLE_FEAT_F4HWN
+#ifdef ENABLE_GOGUFW_SCRAMBLER
+    gSetting_ScrambleEnable    = true;
+#elif defined(ENABLE_FEAT_F4HWN)
     gSetting_ScrambleEnable    = false;
 #else
     gSetting_ScrambleEnable    = (Data[6] < 2) ? Data[6] : true;
@@ -541,7 +543,9 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
 #else
         gSetting_set_inv = 0;
 #endif
-        gSetting_set_lck = (Data[2] < SET_LCK_LEN) ? Data[2] : SET_LCK_KEYS;
+        /* Preserve bit 1 as the on-flash PTT setting. Bit 0 used to
+         * select an optional side-action lock. */
+        gSetting_set_lck = Data[2] < 4u && (Data[2] & 2u);
         gSetting_set_met = (tmp >> 2) & 0x01;
         gSetting_set_gui = (tmp >> 3) & 0x01;
 #ifdef ENABLE_FEAT_F4HWN_SET_FNT
@@ -1177,7 +1181,9 @@ void SETTINGS_SaveSettings(void)
     State[4]  = gSetting_500TX;
 #endif
     State[5]  = gSetting_350EN;
-#ifdef ENABLE_FEAT_F4HWN
+#ifdef ENABLE_GOGUFW_SCRAMBLER
+    State[6]  = true;
+#elif defined(ENABLE_FEAT_F4HWN)
     State[6]  = false;
 #else
     State[6]  = gSetting_ScrambleEnable;
@@ -1232,7 +1238,7 @@ void SETTINGS_SaveSettings(void)
             (gSetting_set_met << 2) |
             (gSetting_set_gui << 3);
 
-    State[2] = gSetting_set_lck;
+    State[2] = gSetting_set_lck << 1;
 #ifdef ENABLE_FEAT_F4HWN_SET_FNT
     State[3] = gSetting_set_fnt;
 #endif

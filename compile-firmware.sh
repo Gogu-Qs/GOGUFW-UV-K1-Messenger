@@ -6,7 +6,7 @@ set -euo pipefail
 #   ./compile-firmware.sh [Preset] [CMake options...]
 # Examples:
 #   ./compile-firmware.sh Fusion
-#   ./compile-firmware.sh GOGUFW-5.0.0
+#   ./compile-firmware.sh GOGUFW-5.0.2
 #   ./compile-firmware.sh Transfer
 #   ./compile-firmware.sh FieldOps
 #   ./compile-firmware.sh Labs
@@ -37,9 +37,9 @@ EXTRA_ARGS=("$@")
 # ---------------------------------------------
 # Validate preset name
 # ---------------------------------------------
-if [[ ! "$PRESET" =~ ^(Custom|Fusion|Service|GOGUFW-5\.0\.0|All)$ ]]; then
+if [[ ! "$PRESET" =~ ^(Custom|Fusion|Service|GOGUFW-5\.0\.2|All)$ ]]; then
   echo "❌ Unknown preset: '$PRESET'"
-  echo "Valid presets are: Custom, Fusion, Service, GOGUFW-5.0.0, All"
+  echo "Valid presets are: Custom, Fusion, Service, GOGUFW-5.0.2, All"
   exit 1
 fi
 
@@ -138,8 +138,8 @@ build_preset() {
   # macOS ships Bash 3.2, which does not support Bash 4's ${var,,} syntax.
   preset_slug="$(printf '%s' "$preset" | tr '[:upper:]' '[:lower:]')"
   target="f4hwn.${preset_slug}"
-  if [[ "$preset" == "GOGUFW-5.0.0" ]]; then
-    target="gogufw.5.0.0"
+  if [[ "$preset" == GOGUFW-* ]]; then
+    target="gogufw.${preset#GOGUFW-}"
   fi
   log_file="$(mktemp)"
   bin_file="build/${preset}/${target}.bin"

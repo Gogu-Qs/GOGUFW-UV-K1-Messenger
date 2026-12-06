@@ -246,7 +246,7 @@ extern const char            gSubMenu_D_RSP[4][11];
     extern const char        gSubMenu_SET_PWR[7][6];
     extern const char        gSubMenu_SET_PTT[2][8];
     extern const char        gSubMenu_SET_TOT[4][7];
-    extern const char        gSubMenu_SET_LCK[][17];
+    extern const char        gSubMenu_SET_LCK[][9];
     extern const char        gSubMenu_SET_MET[2][8];
     #ifdef ENABLE_FEAT_F4HWN_SCAN_FASTER
         extern const char    gSubMenu_SET_SCN[2][7];

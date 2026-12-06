@@ -146,6 +146,8 @@ static struct {
     bool fm_name_pending;
     bool fm_suspended;
     bool fm_host_active;
+    uint8_t fm_key;
+    uint8_t fm_rx_f_ticks;
     uint8_t fm_resume_ticks;
     uint8_t fm_tune_guard_ticks;
     uint8_t fm_name_channel;
@@ -167,6 +169,9 @@ static struct {
     bool cfg_proxy;
     bool gogu_ext_allowed;
     bool legacy_gogu_api;
+#ifdef ENABLE_GOGUFW_SYSINFO_QR
+    bool sysinfo_qr_override;
+#endif
     uint8_t handoff_next;
     uint8_t handoff_from;
     uint8_t handoff_len;
@@ -193,7 +198,8 @@ bool gAppVfoExit;
 /* Keep the GOGU extension table at a stable internal-Flash address.  GOGU
  * overlays retain this pointer while they run; staging the table through the
  * external asset reader made those apps uniquely vulnerable to corruption. */
-static const gogu_api_t gogu_api;
+static const gogu_api_t gogu_api_asset FW_ASSET;
+static gogu_api_t runtime_gogu_api;
 static TEXT_INPUT_Editor_t app_text_editor;
 
 static void app_set_text_editor_cursor(uint8_t cursor)
@@ -232,10 +238,54 @@ static void app_backlight_on(void)
     BACKLIGHT_TurnOn();
 }
 
+static void app_blit_full(void);
+
 static void app_backlight_update(void)
 {
+#ifdef ENABLE_FMRADIO
+    if (app_state.fm_host_active && gNextTimeslice_500ms) {
+        APP_AutoKeypadLockTick();
+        if (gKeypadLocked && --gKeypadLocked == 0) {
+            if (app_state.fm_suspended)
+                gUpdateDisplay = true;
+            else
+                app_blit_full();
+        }
+    }
+#endif
     APP_ModalBacklightTick(app_state.allow_screen_saver);
 }
+
+#ifdef ENABLE_FMRADIO
+static uint8_t app_fm_key(KEY_Code_t key)
+{
+    const bool new_key = key != app_state.fm_key;
+    app_state.fm_key = key;
+    if (key == KEY_INVALID)
+        return key;
+
+    gKeyLockCountdown = gEeprom.AUTO_KEYPAD_LOCK * 30u;
+    if (gEeprom.KEY_LOCK && !(key == KEY_PTT && !(gSetting_set_lck & SET_LCK_PTT))) {
+        if (new_key) {
+            gKeypadLocked = 4;
+            if (app_state.fm_suspended)
+                gUpdateDisplay = true;
+            else
+                app_blit_full();
+        }
+        if (key != KEY_F)
+            return APP_KEY_INVALID;
+    }
+    if (app_state.fm_suspended && key == KEY_F) {
+        if (new_key)
+            app_state.fm_rx_f_ticks = 0;
+        if (app_state.fm_rx_f_ticks < 8u && ++app_state.fm_rx_f_ticks == 8u)
+            COMMON_KeypadLockToggle();
+        return APP_KEY_INVALID;
+    }
+    return key;
+}
+#endif
 
 static uint8_t app_get_key(void)
 {
@@ -258,6 +308,10 @@ static uint8_t app_get_key(void)
             BACKLIGHT_TurnOn();   /* re-arm BLTime on activity, mirrors ProcessKey():
                                      overlay apps bypass the resident key handler, so
                                      the saver would otherwise fire mid-use. */
+#ifdef ENABLE_FMRADIO
+        if (app_state.fm_host_active)
+            return app_fm_key(key);
+#endif
         return (uint8_t)key;
     }
 
@@ -272,15 +326,36 @@ static uint8_t app_get_key(void)
     return APP_KEY_WAKE;
 }
 
-#ifdef ENABLE_FEAT_F4HWN_K5VIEWER
-static void app_blit_full(void)
+#ifdef ENABLE_FMRADIO
+__attribute__((noinline))
+static void app_fm_blit_notice(void)
 {
-    ST7565_BlitFullScreen();
-    /* The normal loop mirrors completed frames after drawing. Overlay apps
-     * bypass that loop, so publish the frame from this ABI wrapper. */
+    /* The shared notice touches pages 2 through 4. Keep those FM pages so
+     * the screen can be restored even while the app is idle. */
+    uint8_t under_popup[3][LCD_WIDTH];
+    memcpy(under_popup, gFrameBuffer[2], sizeof(under_popup));
+    UI_DisplayUnlockKeyboard(0);
+#ifdef ENABLE_FEAT_F4HWN_K5VIEWER
     K5VIEWER_Update(false);
+#endif
+    memcpy(gFrameBuffer[2], under_popup, sizeof(under_popup));
 }
 #endif
+
+static void app_blit_full(void)
+{
+#ifdef ENABLE_FMRADIO
+    if (app_state.fm_host_active && !app_state.fm_suspended && UI_UnlockNoticeActive()) {
+        app_fm_blit_notice();
+        return;
+    }
+#endif
+    ST7565_BlitFullScreen();
+#ifdef ENABLE_FEAT_F4HWN_K5VIEWER
+    /* Overlay apps bypass the main display loop that mirrors frames. */
+    K5VIEWER_Update(false);
+#endif
+}
 
 static void app_viewer_update(void)
 {
@@ -723,7 +798,6 @@ static void app_cfg_save(const uint8_t *buf, uint8_t len)
     memcpy(app_cfg_data(), buf, len);
     app_state.cfg_len = len;   /* mark dirty; the loader commits after the app returns */
     app_state.journal_pending = true;
-    app_journal_config();
 }
 
 _Static_assert(APP_CFG_OFFSET + APP_CONFIG_LOCAL_MAX <= APP_CFG_OWNER &&
@@ -770,10 +844,12 @@ static void app_journal_write(uint8_t slot, uint8_t len, uint16_t reserve)
 /* Log the staged config unless the last one logged is too recent. Called by
  * every get_key: nothing else runs while no config waits. Never while the PA
  * is on: a program (1-2 ms) or an erase would stall a transmission that polls
- * keys (an SSTV picture, an APRS frame); it waits for the end. */
+ * keys (an SSTV picture, an APRS frame); it waits for the end.
+ * Deep overlay callbacks also defer the write until the loader regains control. */
 static void app_journal_config(void)
 {
-    if (!app_state.journal_pending || BK4819_IsGpioOutSet(BK4819_GPIO1_PIN29_PA_ENABLE))
+    if (!app_state.journal_pending || STACK_FreeNow() < 384u ||
+        BK4819_IsGpioOutSet(BK4819_GPIO1_PIN29_PA_ENABLE))
         return;
     const uint32_t now = SCHEDULER_GetTick10ms();
     if (now - app_state.journal_tick < APP_JOURNAL_GAP_10MS)
@@ -814,12 +890,19 @@ static void app_rng_mix(void)
     app_rand32();
 }
 
+#ifdef ENABLE_GOGUFW_SYSINFO_QR
+enum { SYSINFO_QR_OFFSET = 986u, SYSINFO_QR_SIZE = 330u };
+static const uint8_t sysinfo_qr[SYSINFO_QR_SIZE] FW_ASSET = {
+#include "sysinfo/qr_pages.inc"
+};
+#endif
+
 static uint16_t app_asset_read(uint16_t offset, void *buf, uint16_t len)
 {
     if (offset == APP_GOGU_API_QUERY) {
-        if (!app_state.gogu_ext_allowed || buf == NULL || len < sizeof(&gogu_api))
+        if (!app_state.gogu_ext_allowed || buf == NULL || len < sizeof(&runtime_gogu_api))
             return 0;
-        const gogu_api_t *p = &gogu_api;
+        const gogu_api_t *p = &runtime_gogu_api;
         memcpy(buf, &p, sizeof(p));
         return sizeof(p);
     }
@@ -827,6 +910,12 @@ static uint16_t app_asset_read(uint16_t offset, void *buf, uint16_t len)
         return 0;
     if (len > app_state.asset_size - offset)
         len = app_state.asset_size - offset;
+#ifdef ENABLE_GOGUFW_SYSINFO_QR
+    if (app_state.sysinfo_qr_override && offset >= SYSINFO_QR_OFFSET) {
+        FW_ASSETS_Read(sysinfo_qr + (offset - SYSINFO_QR_OFFSET), buf, len);
+        return len;
+    }
+#endif
     PY25Q16_ReadBuffer(APP_SLOT_BASE(app_state.run_slot) + APP_ASSET_OFFSET + offset, buf, len);
     return len;
 }
@@ -1333,6 +1422,7 @@ bool APP_FmOverlayActive(void)
 
 static void app_fm_set_freq(uint16_t f, uint8_t b)
 {
+    app_state.fm_tune_guard_ticks = 30u;
     BK1080_SetFrequency(f, b);
 }
 
@@ -1356,29 +1446,39 @@ static void app_fm_live_rssi(bool *enabled, bool write)
 
 static bool app_fm_radio_service(uint16_t fm_freq, uint8_t fm_band, bool fm_scanning)
 {
-    /* A band scan owns the tuner. Outside a scan, suspend Broadcast FM while
-     * the transceiver receives and restore it as soon as that reception ends.
-     * Keeping this bridge deliberately small also avoids the old delayed
-     * resume state surviving an overlay exit/relaunch. */
-    if (fm_scanning) {
+    if (fm_scanning || app_state.fm_tune_guard_ticks) {
         APP_OverlayRadioService();
+        if (app_state.fm_tune_guard_ticks && --app_state.fm_tune_guard_ticks < 26u &&
+            !g_SquelchLost)
+            app_state.fm_tune_guard_ticks = 0u;
         return false;
     }
 
     APP_ModalRadioService();
     if (FUNCTION_IsRx()) {
+        app_state.fm_resume_ticks = 100u;
         if (!app_state.fm_suspended) {
             app_fm_exit();
             app_state.fm_suspended = true;
+            GUI_SelectNextDisplay(DISPLAY_MAIN);
+            gUpdateDisplay = true;
         }
-        return true;
-    }
-
-    if (app_state.fm_suspended) {
+    } else if (!app_state.fm_suspended) {
+        return false;
+    } else if (!app_state.fm_resume_ticks) {
         app_fm_enter(fm_freq, fm_band);
         app_state.fm_suspended = false;
+        return false;
+    } else {
+        --app_state.fm_resume_ticks;
     }
-    return false;
+
+    if (gUpdateDisplay) {
+        UI_DisplayMain();
+        ST7565_BlitFullScreen();
+        gUpdateDisplay = false;
+    }
+    return true;
 }
 
 static void app_fm_state(app_fm_state_t *s, bool write)
@@ -1620,10 +1720,12 @@ static void app_config_proxy_resolve(void)
             proxy.target_offset > target.asset_size ||
             proxy.target_len > target.asset_size - proxy.target_offset)
             continue;
+        /* Official APRS clients can edit the 117-byte prefix of the GOGU
+         * profile. The extra frequency/power bytes stay owned by GOGU. */
         if (proxy.target_magic == APRS_PROFILE_MAGIC &&
-            (proxy.target_len == APRS_PROFILE_LEN) !=
-            ((target.required_caps & APP_CAP_GOGU_EXT) != 0u ||
-             app_uses_legacy_gogu_api(&target)))
+            proxy.target_len == APRS_PROFILE_LEN &&
+            !(target.required_caps & APP_CAP_GOGU_EXT) &&
+            !app_uses_legacy_gogu_api(&target))
             continue;
         uint32_t magic;
         PY25Q16_ReadBuffer(APP_SLOT_BASE(slot) + APP_ASSET_OFFSET +
@@ -1784,11 +1886,7 @@ static const app_api_t app_api FW_ASSET = {
     .draw_rect        = UI_DrawRectangleBuffer,
     .print_bold       = UI_PrintStringSmallBold,
     .print_tiny       = GUI_DisplaySmallest,
-#ifdef ENABLE_FEAT_F4HWN_K5VIEWER
     .blit_full        = app_blit_full,
-#else
-    .blit_full        = ST7565_BlitFullScreen,
-#endif
     .blit_line        = ST7565_BlitLine,
     .blit_status      = ST7565_BlitStatusLine,
     .get_key          = app_get_key,
@@ -1892,7 +1990,7 @@ static const app_api_t app_api FW_ASSET = {
     .gps_position     = app_gps_position,
 };
 
-static const gogu_api_t gogu_api = {
+static const gogu_api_t gogu_api_asset FW_ASSET = {
     .magic=APP_GOGU_API_MAGIC, .major=APP_GOGU_API_MAJOR,
     .level=APP_GOGU_API_LEVEL, .size=sizeof(gogu_api_t),
     .launch_shortcut=app_launch_shortcut, .print_small_y=UI_GOGU_PrintSmallAtY,
@@ -1921,17 +2019,24 @@ _Static_assert(offsetof(app_api_t, append_i32) == LEGACY_TAIL_OFFSET &&
                offsetof(gogu_api_t, launch_shortcut) == LEGACY_TAIL_SIZE &&
                sizeof(app_api_t) == LEGACY_TAIL_OFFSET + LEGACY_TAIL_SIZE,
                "legacy GOGU API layout changed");
-static app_api_t runtime_app_api;
-
 static const app_api_t *app_load_api(void)
 {
-    FW_ASSETS_Read(&app_api, &runtime_app_api, sizeof(runtime_app_api));
+#if defined(ENABLE_UART) || defined(ENABLE_USB)
+    app_api_t *const runtime = UART_OverlayApiWorkspace();
+#else
+    static app_api_t standalone;
+    app_api_t *const runtime = &standalone;
+#endif
+    FW_ASSETS_Read(&app_api, runtime, sizeof(*runtime));
+    if (app_state.gogu_ext_allowed)
+        FW_ASSETS_Read(&gogu_api_asset, &runtime_gogu_api, sizeof(runtime_gogu_api));
     if (app_state.legacy_gogu_api) {
-        runtime_app_api.api_level = 9u;
-        memcpy((uint8_t *)&runtime_app_api + LEGACY_TAIL_OFFSET,
-               &gogu_api.launch_shortcut, LEGACY_TAIL_SIZE);
+        runtime->api_level = 9u;
+        FW_ASSETS_Read(&gogu_api_asset.launch_shortcut,
+                       (uint8_t *)runtime + LEGACY_TAIL_OFFSET,
+                       LEGACY_TAIL_SIZE);
     }
-    return &runtime_app_api;
+    return runtime;
 }
 
 /* Preparation and cleanup deliberately live in separate non-inlined calls.
@@ -1986,6 +2091,11 @@ static uint8_t app_prepare_overlay(uint8_t slot)
 
     app_state.run_slot   = slot;   /* for cfg_load / cfg_save / asset_read */
     app_state.asset_size = h.asset_size;
+#ifdef ENABLE_GOGUFW_SYSINFO_QR
+    /* Stock SystemInfo 1.3 and our build share this asset layout. */
+    app_state.sysinfo_qr_override = h.asset_size == SYSINFO_QR_OFFSET + SYSINFO_QR_SIZE &&
+        (h.required_caps & APP_CAP_SYSINFO) && !memcmp(h.name, "SystemInfo", sizeof("SystemInfo"));
+#endif
     app_state.gogu_ext_allowed = (h.required_caps & APP_CAP_GOGU_EXT) != 0u;
     app_state.legacy_gogu_api = app_uses_legacy_gogu_api(&h);
     app_state.cfg_len    = 0;
@@ -1997,6 +2107,7 @@ static uint8_t app_prepare_overlay(uint8_t slot)
     app_state.fm_name_pending = false;
     app_state.fm_suspended = false;
     app_state.fm_host_active = false;
+    app_state.fm_key = KEY_INVALID;
     app_state.fm_resume_ticks = 0u;
     app_state.fm_tune_guard_ticks = 0u;
 #endif
@@ -2179,6 +2290,7 @@ static void app_finish_overlay(uint8_t slot)
 #ifdef ENABLE_FMRADIO
     if (app_state.fm_host_active) {
         app_state.fm_host_active = false;
+        gKeypadLocked = 0;
     }
 #endif
 

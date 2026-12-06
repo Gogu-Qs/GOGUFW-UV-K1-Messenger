@@ -5,11 +5,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from app_assets import Assets
 
 a = Assets("FLASHMAP")
-a.text("T_TITLE", "FLASH MAP")
+a.text("T_TITLE", "GOGU FLASH MAP")
 a.table("T_ZONE", [
     "CONFIG 0", "CALIBRATION", "CAL RESERVE", "BOOT LOGO", "FREE", "RX/TX LOG",
     "CONFIG 1", "CONFIG 2", "CONFIG 3", "CONFIG 4",
-    "STATE A", "STATE B", "APP RESERVE",
+    "STATE A", "STATE B", "SYS BUNDLE A", "SYS BUNDLE B",
+    "MIGRATION", "MESSENGER", "GOGU GUARD",
     "FW0 ASSETS", "FW1 ASSETS", "FW2 ASSETS", "FW3 ASSETS", "FW4 ASSETS",
     "SONIC 4K", "SECURITY 1", "SECURITY 2", "SECURITY 3",
 ])
@@ -23,14 +24,18 @@ a.table("T_DESC", [
     "Multiboot slot, 128 KB",
     "Private channels + settings",
     "Overlay app slot",
-    "Reserve for 36 app slots",
+    "System bundle A reserve",
+    "System bundle B reserve",
+    "Reserved for migration",
+    "Message Vault A/B + reserve",
+    "Reserved GOGUFW guard area",
     "Firmware fonts + UI data",
     "Sonic 4K interop area",
     "Blank, all bytes FF",
 ])
 a.table("T_HEADER_STATE", ["EMPTY", "BAD HEADER", "UNNAMED"])
 a.table("T_TYPE", ["CONF", "CAL", "LOGO", "FREE", "LOG", "FW", "MB", "APP", "4K",
-                   "ASSET", "LIVE", "SEC", "LOCK"])
+                   "ASSET", "LIVE", "SEC", "LOCK", "GOGU"])
 
 # Multiboot state sector verdicts, indexed by MARK_* in flashmap_app.c.
 a.table("T_STATE", ["Erased", "Corrupt record", "Legacy", "Gen "])

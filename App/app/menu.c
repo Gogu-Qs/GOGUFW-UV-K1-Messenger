@@ -249,28 +249,23 @@ static const MenuSetting gMenuSettingsAsset[] FW_ASSET = {
 #include "menu_settings.def"
 #undef MENU_SETTING
 };
-static MenuSetting gMenuSettings[ARRAY_SIZE(gMenuSettingsAsset)];
-static bool gMenuSettingsLoaded;
-
-static const MenuSetting *MENU_FindSetting(uint8_t id)
+static bool MENU_FindSetting(uint8_t id, MenuSetting *setting)
 {
-    if (!gMenuSettingsLoaded) {
-        FW_ASSETS_COPY(gMenuSettings, gMenuSettingsAsset);
-        gMenuSettingsLoaded = true;
+    for (unsigned i = 0; i < ARRAY_SIZE(gMenuSettingsAsset); i++) {
+        FW_ASSETS_Read(&gMenuSettingsAsset[i], setting, sizeof(*setting));
+        if (setting->id == id && setting->value)
+            return true;
     }
-    for (unsigned i = 0; i < ARRAY_SIZE(gMenuSettings); i++)
-        if (gMenuSettings[i].id == id)
-            return &gMenuSettings[i];
-    return NULL;
+    return false;
 }
 
 int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
 {
-    const MenuSetting *setting = MENU_FindSetting(menu_id);
-    if (setting != NULL)
+    MenuSetting setting;
+    if (MENU_FindSetting(menu_id, &setting))
     {
-        *pMin = setting->minimum;
-        *pMax = setting->maximum;
+        *pMin = setting.minimum;
+        *pMax = setting.maximum;
         return 0;
     }
     *pMin = 0;
@@ -575,14 +570,14 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
 void MENU_AcceptSetting(void)
 {
     const uint8_t menu_id = UI_MENU_GetCurrentMenuId();
-    const MenuSetting *setting = MENU_FindSetting(menu_id);
-    if (setting != NULL)
+    MenuSetting setting;
+    if (MENU_FindSetting(menu_id, &setting))
     {
-        if (gSubMenuSelection < setting->minimum)
-            gSubMenuSelection = setting->minimum;
-        else if (gSubMenuSelection > setting->maximum)
-            gSubMenuSelection = setting->maximum;
-        *setting->value = (unsigned char)gSubMenuSelection;
+        if (gSubMenuSelection < setting.minimum)
+            gSubMenuSelection = setting.minimum;
+        else if (gSubMenuSelection > setting.maximum)
+            gSubMenuSelection = setting.maximum;
+        *setting.value = (unsigned char)gSubMenuSelection;
         gRequestSaveSettings = true;
         return;
     }
@@ -644,6 +639,7 @@ void MENU_AcceptSetting(void)
 
         case MENU_STEP:
             gTxVfo->STEP_SETTING = FREQUENCY_GetStepIdxFromSortedIdx(gSubMenuSelection);
+            gTxVfo->StepFrequency = gStepFrequencyTable[gTxVfo->STEP_SETTING];
             if (IS_FREQ_CHANNEL(gTxVfo->CHANNEL_SAVE))
             {
                 gRequestSaveChannel = 1;
@@ -717,13 +713,7 @@ void MENU_AcceptSetting(void)
 #if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
         case MENU_SCR:
             gTxVfo->SCRAMBLING_TYPE = gSubMenuSelection;
-            #if 0
-                if (gSubMenuSelection > 0 && gSetting_ScrambleEnable)
-                    BK4819_EnableScramble(gSubMenuSelection - 1);
-                else
-                    BK4819_DisableScramble();
-            #endif
-            gRequestSaveChannel     = 1;
+            RADIO_ApplyScrambler(gTxVfo);
             return;
 #endif
 
@@ -1088,10 +1078,10 @@ static void MENU_ClampSelection(int8_t Direction)
 void MENU_ShowCurrentSetting(void)
 {
     const uint8_t menu_id = UI_MENU_GetCurrentMenuId();
-    const MenuSetting *setting = MENU_FindSetting(menu_id);
-    if (setting != NULL)
+    MenuSetting setting;
+    if (MENU_FindSetting(menu_id, &setting))
     {
-        gSubMenuSelection = *setting->value;
+        gSubMenuSelection = *setting.value;
         return;
     }
     switch (menu_id)
@@ -2241,20 +2231,31 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
             break;
 
         default:
-            MENU_ClampSelection(Direction);
 #ifdef ENABLE_GOGUFW_CALLTX
-            if (m == MENU_CALL_TONE) {
-                gBeepToPlay = BEEP_NONE;
-                gRequestDisplayScreen = DISPLAY_MENU;
-                GUI_DisplayScreen();
-                CALLTX_Preview((uint8_t)gSubMenuSelection);
-            } else if (m == MENU_ROGER) {
-                gBeepToPlay = BEEP_NONE;
-                gRequestDisplayScreen = DISPLAY_MENU;
-                GUI_DisplayScreen();
-                CALLTX_PreviewRoger((uint8_t)gSubMenuSelection);
+            if (m == MENU_CALL_TONE || m == MENU_ROGER) {
+                for (;;) {
+                    MENU_ClampSelection(Direction);
+                    gBeepToPlay = BEEP_NONE;
+                    gRequestDisplayScreen = DISPLAY_MENU;
+                    GUI_DisplayScreen();
+                    const KEY_Code_t key = m == MENU_CALL_TONE
+                        ? CALLTX_Preview((uint8_t)gSubMenuSelection)
+                        : CALLTX_PreviewRoger((uint8_t)gSubMenuSelection);
+                    if (key == KEY_UP || key == KEY_DOWN) {
+                        Direction = key == KEY_UP ? 1 : -1;
+                        if (!gEeprom.SET_NAV && gIsInSubMenu)
+                            Direction = -Direction;
+                        continue;
+                    }
+                    if (key == KEY_MENU)
+                        MENU_Key_MENU(true, false);
+                    else if (key == KEY_EXIT)
+                        MENU_Key_EXIT(true, false);
+                    return;
+                }
             }
 #endif
+            MENU_ClampSelection(Direction);
             gRequestDisplayScreen = DISPLAY_MENU;
             return;
     }

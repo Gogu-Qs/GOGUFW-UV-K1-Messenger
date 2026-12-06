@@ -475,6 +475,28 @@ uint8_t gActionPickerKey;
 uint8_t gActionPickerSelection[2] = {1, 1};
 uint8_t gActionPickerTimeout_500ms;
 
+void ACTION_PickerOpen(uint8_t key)
+{
+    gActionPickerKey = key;
+    gActionPickerTimeout_500ms = ACTION_PICKER_TIMEOUT_500MS;
+    gUpdateDisplay = true;
+    HideFKeyIcon();
+}
+
+uint8_t ACTION_PickerStep(uint8_t action, bool backwards)
+{
+    uint8_t next = action;
+    do {
+        if (backwards) {
+            if (--next == 0)
+                next = SIDEFUNCTION_COUNT - 1;
+        } else if (++next >= SIDEFUNCTION_COUNT) {
+            next = 1;
+        }
+    } while (next != action && !ACTION_IsAvailable(next));
+    return next;
+}
+
 bool ACTION_PickerProcessKey(KEY_Code_t key, bool isPressed, bool isHeld)
 {
     if (gActionPickerKey == 0)
@@ -487,13 +509,7 @@ bool ACTION_PickerProcessKey(KEY_Code_t key, bool isPressed, bool isHeld)
         case KEY_UP:
         case KEY_DOWN:
             if (isPressed && !isHeld) {
-                if (key == KEY_UP) {
-                    if (--*selection == 0)
-                        *selection = SIDEFUNCTION_COUNT - 1;
-                }
-                else if (++*selection >= SIDEFUNCTION_COUNT) {
-                    *selection = 1;
-                }
+                *selection = ACTION_PickerStep(*selection, key == KEY_UP);
 
                 gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
                 gUpdateDisplay = true;
@@ -645,7 +661,9 @@ void ACTION_Beacon(void)
 void ACTION_FM(void)
 {
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
-    ACTION_LaunchApp(APP_SHORTCUT_FM);
+    const bool use_memory = gEeprom.FM_IsMrMode &&
+                            APP_OverlayShortcutInstalled(APP_SHORTCUT_FM_MEMORY);
+    ACTION_LaunchApp(use_memory ? APP_SHORTCUT_FM_MEMORY : APP_SHORTCUT_FM);
     return;
 #else
     if (gCurrentFunction != FUNCTION_TRANSMIT && gCurrentFunction != FUNCTION_MONITOR)

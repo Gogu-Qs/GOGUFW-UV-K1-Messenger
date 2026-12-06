@@ -1,4 +1,4 @@
-# GOGUFW 5.0.0
+# GOGUFW 5.0.2
 
 GOGUFW is a custom firmware for the Quansheng UV-K1 / UV-K5 V3 based on
 **F4HWN 7.0.0 Fusion**. It keeps
@@ -10,7 +10,7 @@ RF Log Lite, named FM memories and a multiboot environment.
 
 | Statistic | Project status |
 | --- | --- |
-| 📦 **Current stable release** | GOGUFW 5.0.0 |
+| 📦 **Current stable release** | GOGUFW 5.0.2 |
 | 👁️ **Repository views** | [![Repository views](https://hits.sh/github.com/Gogu-Qs/GOGUFW-UV-K1-Messenger.svg?style=flat-square&label=views&color=2ea44f)](https://hits.sh/github.com/Gogu-Qs/GOGUFW-UV-K1-Messenger/) |
 | ⬇️ **Release downloads** | [![Total release downloads](https://img.shields.io/github/downloads/Gogu-Qs/GOGUFW-UV-K1-Messenger/total?style=flat-square&label=downloads&color=blue)](https://github.com/Gogu-Qs/GOGUFW-UV-K1-Messenger/releases) |
 | ⭐ **GitHub stars** | [![GitHub stars](https://img.shields.io/github/stars/Gogu-Qs/GOGUFW-UV-K1-Messenger?style=flat-square&label=stars&color=yellow)](https://github.com/Gogu-Qs/GOGUFW-UV-K1-Messenger/stargazers) |
@@ -22,13 +22,13 @@ RF Log Lite, named FM memories and a multiboot environment.
 | 💾 **Firmware image** | 120,604 / 120,832 bytes · **99.81%** · 228 bytes free, including the 920-byte multiboot load image |
 | 🧠 **Runtime stack** | 4,096-byte linker reservation · live/current and high-water values reported by `SystemInfo.app` |
 | ✉️ **GOGUFW tools** | Messenger · HEARD · Auto Check · Range Check · CALLTX · RF Log Lite · Full Watch · FM names/RSSI |
-| 🔌 **CHIRP support** | Matching 5.0.0-r2 module with 1024 memories, Messenger settings, FM names and all channel policies |
+| 🔌 **CHIRP support** | Matching 5.0.2 module with 1024 memories, Messenger settings, FM names and all channel policies |
 
 ## Compatibility and downloads
 
 GOGUFW is intended only for Quansheng **UV-K1 / UV-K5 V3** radios built around the **PY32F071 MCU and BK4829 RF IC**. Do not install it on UV-K5 V1/V2 or other BK4819-based radios.
 
-[GOGUFW 5.0.0 downloads](https://github.com/Gogu-Qs/GOGUFW-UV-K1-Messenger/releases/tag/v5.0.0) include `GOGUFW-5.0.0.bin` with its matching assets embedded and the CHIRP module `GOGUFW_5.0.0_chirp_module.py`.
+[GOGUFW 5.0.2 downloads](https://github.com/Gogu-Qs/GOGUFW-UV-K1-Messenger/releases/tag/v5.0.2) include `GOGUFW-5.0.2.bin` with its matching assets embedded and the CHIRP module `GOGUFW_5.0.2_chirp_module.py`.
 
 The 3.6.3 release contains:
 
@@ -51,7 +51,7 @@ The 3.6.3 release contains:
 > services use a separately versioned capability extension.
 
 **Broadcast FM is not a resident screen. Install the matching
-`FMVFO.app` and `FMMemory.app` after flashing 5.0.0; installing only one leaves mode
+`FMVFO.app` and `FMMemory.app` after flashing 5.0.2; installing only one leaves mode
 switching incomplete. Install this release's `Search.app` for F+4/F+STAR.**
 
 `FMVFO.app` and `FMMemory.app` changed in 3.6.0 and should be reinstalled
@@ -284,10 +284,10 @@ Hold **MENU while powering on** to open the firmware-slot selector.
 
 ## CHIRP
 
-Use the module that matches the firmware release. For GOGUFW 5.0.0:
+Use the module that matches the firmware release. For GOGUFW 5.0.2:
 
 1. Start CHIRP and choose **File → Load Module**.
-2. Select `GOGUFW_5.0.0_chirp_module.py`.
+2. Select `GOGUFW_5.0.2_chirp_module.py`.
 3. Download the radio using **Quansheng → UV-K1 / UV-K5 V3 GOGUFW Messenger**.
 4. Edit channels, side-key actions, Messenger/Call settings, FM names,
    `No FSK TX`, `No Roger`, `Scrambler` and `Compander` as required.

@@ -174,16 +174,9 @@ extern enum BacklightOnRxTx_t gSetting_backlight_on_tx_rx;
 
 #ifdef ENABLE_FEAT_F4HWN
     #define SQUELCH_DISPLAY_TIMEOUT_500MS 6u
-    // Keypad lock scope. Values are BOTH a bitmask (ACTIONS/PTT bits tested
-    // individually) AND a contiguous 0..3 menu index: the order must stay
-    // aligned with gSubMenu_SET_LCK[] and any new entry must keep the range
-    // contiguous so that SET_LCK_LEN remains valid as menu bound and EEPROM
-    // range check.
     enum SET_LCK_t {
-        SET_LCK_KEYS        = 0u,
-        SET_LCK_ACTIONS     = 1u,
-        SET_LCK_PTT         = 2u,
-        SET_LCK_ACTIONS_PTT = SET_LCK_ACTIONS | SET_LCK_PTT,
+        SET_LCK_KEYS,
+        SET_LCK_PTT,
         SET_LCK_LEN
     };
 

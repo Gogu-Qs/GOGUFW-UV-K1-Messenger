@@ -273,11 +273,8 @@ static void BACKLIGHT_SetHardwareBrightness(uint8_t brightness)
             // it is (re)started. Emits no instruction.
             __COMPILER_BARRIER();
 
-            if (!LL_TIM_IsEnabledCounter(TIMx))
-            {
-                LL_DMA_EnableChannel(DMA1, DMA_CHANNEL);
-                LL_TIM_EnableCounter(TIMx);
-            }
+            LL_DMA_EnableChannel(DMA1, DMA_CHANNEL);
+            LL_TIM_EnableCounter(TIMx);
         }
     }
 }
@@ -299,23 +296,17 @@ void BACKLIGHT_Update(void)
 
 void BACKLIGHT_SetBrightness(uint8_t targetIndex)
 {
-    if (currentIndex == targetIndex) {
-        return;
+    if (currentIndex != targetIndex) {
+        currentIndex = targetIndex;
+        targetBrightness = value[targetIndex];
+        const int16_t diff = targetBrightness - currentBrightness;
+        fadeStep = (diff + (diff > 0 ? 15 : 0)) >> 4;
+        gUpdateBacklight = diff != 0;
     }
 
-    currentIndex = targetIndex;
-    targetBrightness = value[targetIndex];
-
-    int16_t diff = targetBrightness - currentBrightness;
-
-    if (diff == 0) {
-        gUpdateBacklight = false;
-        return;
-    }
-    
-    fadeStep = diff > 0 ? -(-diff >> 4) : diff >> 4;
-
-    gUpdateBacklight = true;
+    /* An unchanged logical brightness does not guarantee the PWM is on. */
+    if (!gUpdateBacklight)
+        BACKLIGHT_SetHardwareBrightness((uint8_t)currentBrightness);
 }
 
 uint8_t BACKLIGHT_GetBrightness(void)

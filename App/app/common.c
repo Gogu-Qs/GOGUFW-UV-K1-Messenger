@@ -18,6 +18,9 @@ void COMMON_KeypadLockToggle()
         #endif
 
         gEeprom.KEY_LOCK = !gEeprom.KEY_LOCK;
+        HideFKeyIcon();
+        gKeypadLocked = 0;
+        gUpdateDisplay = true;
 
         gRequestSaveSettings = true;
     }

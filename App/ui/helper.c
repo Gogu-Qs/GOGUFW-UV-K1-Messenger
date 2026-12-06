@@ -335,6 +335,7 @@ void UI_GOGU_DrawFooter(const char *left, const char *center, const char *right)
 #endif
 }
 
+__attribute__((noinline))
 void UI_GOGU_DrawFloatingPopup(const char *title, const char *detail)
 {
     const bool single_line = detail == NULL;
@@ -351,12 +352,6 @@ void UI_GOGU_DrawFloatingPopup(const char *title, const char *detail)
 
     UI_DrawRectangleBuffer(gFrameBuffer, x0, y0, x1, y1, true);
 
-    if (single_line) {
-        /* Match the main-screen UNLOCK KEYBOARD font exactly. */
-        UI_PrintStringSmallBold(title, 0u, 127u, 3u);
-        return;
-    }
-
 #ifdef ENABLE_FEAT_F4HWN
     /* Match UNLOCK KEYBOARD's title font, weight and vertical placement. */
     if (title != NULL)
@@ -367,6 +362,10 @@ void UI_GOGU_DrawFloatingPopup(const char *title, const char *detail)
                             34u, false, true);
     }
 #else
+    if (single_line) {
+        UI_PrintStringSmallBold(title, 0u, 127u, 3u);
+        return;
+    }
     if (title != NULL) {
         const uint8_t width = (uint8_t)(strlen(title) * 7u);
         UI_GOGU_PrintSmallAtY(title, width >= 128u ? 0u : (uint8_t)((128u - width) / 2u),
@@ -607,20 +606,23 @@ static void sort(int16_t *a, int16_t *b)
         buffer[end] ^= 0x3E;
     }
 
-    void UI_DisplayUnlockKeyboard(uint8_t shift) {
-        if (gEeprom.KEY_LOCK && gKeypadLocked > 0)
+    __attribute__((noinline)) bool UI_UnlockNoticeActive(void)
+    {
+        return gKeypadLocked && gEeprom.KEY_LOCK;
+    }
+
+    void UI_DisplayUnlockKeyboard(uint8_t line) {
+        if (UI_UnlockNoticeActive())
         {   // tell user how to unlock the keyboard
             char text[UI_TEXT_SIZE];
 
             UI_LoadText(text, sizeof(text), UI_TEXT_UNLOCK_KEYBOARD);
-            UI_PrintStringSmallBold(text, 12, 0, shift);
-
-            /*
-            for (uint8_t i = 12; i < 116; i++)
-            {
-                gFrameBuffer[shift][i] ^= 0xFF;
+            if (line) {
+                UI_PrintStringSmallBold(text, 12, 0, line);
+            } else {
+                UI_GOGU_DrawFloatingPopup(text, NULL);
+                ST7565_BlitFullScreen();
             }
-            */
         }
     }
 

@@ -309,12 +309,10 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
         "ALL"
     };
 
-    const char gSubMenu_SET_LCK[][17] FW_ASSET =
+    const char gSubMenu_SET_LCK[][9] FW_ASSET =
     {
         "KEYS",
-        "KEYS\nACTIONS",
-        "KEYS\nPTT",
-        "KEYS\nACTIONS\nPTT"
+        "KEYS+PTT"
     };
 
     const char gSubMenu_SET_MET[][8] FW_ASSET =
@@ -384,7 +382,7 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
     X(ACTION_OPT_SWITCH_DEMODUL, "MODE") \
     X(ACTION_OPT_RXMODE,         "RX MODE") \
     X(ACTION_OPT_MAINONLY,       "MAIN ONLY") \
-    X(ACTION_OPT_PTT,            "PTT") \
+    X(ACTION_OPT_PTT,            "PTT\nMODE") \
     X(ACTION_OPT_WN,             "WIDE\nNARROW") \
     X(ACTION_OPT_MUTE,           "MUTE") \
     X(ACTION_OPT_RXA,            "RxA") \
@@ -474,7 +472,7 @@ const char CategoryNames[CAT_COUNT][9] FW_ASSET = {
     [CAT_RADIO]    = "Radio",
     [CAT_DTMF]     = "DTMF",
 #ifdef ENABLE_MESSENGER
-    [CAT_MESSENGER]= "Messenger",
+    [CAT_MESSENGER]= "Msg",
 #endif
     [CAT_SERVICE]  = "Service",
     [CAT_ALL]      = "All",
@@ -1587,7 +1585,7 @@ void UI_DisplayMenu(void)
                 const bool is_wiki = (page == (p + 1));
 
                 strcpy(top_right_badge, is_wiki ? "WIKI" : "CODE");
-                UI_DrawQRCode(is_wiki, 72, 28);
+                UI_DrawQRCode(is_wiki);
                 
                 already_printed = true;
                 break;
