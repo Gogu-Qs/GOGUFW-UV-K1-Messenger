@@ -91,7 +91,7 @@ def mic_digit(c):
     if 0x30 <= c <= 0x39: return c - 0x30
     if 0x41 <= c <= 0x4A: return c - 0x41
     if 0x50 <= c <= 0x59: return c - 0x50
-    return 0                                   # K, L, Z: position ambiguity
+    return 15                                  # K, L, Z (ambiguity) or junk: '?'
 
 def mic_bit(c):
     return c >= 0x50 or (0x41 <= c <= 0x4B)

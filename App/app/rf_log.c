@@ -32,11 +32,8 @@ typedef struct __attribute__((packed)) {
 
 _Static_assert(sizeof(RFLOG_Entry_t) == 10u, "unexpected RF log entry layout");
 
-/* The entry bytes are valid only while gCount (ordinary zeroed BSS) says so,
- * therefore this array does not itself need startup clearing.  Keep it in the
- * 200-byte linker gap immediately before the fixed overlay workspace. */
-static RFLOG_Entry_t gEntries[RFLOG_CAPACITY]
-    __attribute__((section(".pre_overlay_bss"), aligned(4)));
+/* Ordinary BSS is placed after the fixed 4 KiB overlay workspace. */
+static RFLOG_Entry_t gEntries[RFLOG_CAPACITY];
 static uint8_t gCount;
 static uint8_t gCursor;
 static uint8_t gScroll;
@@ -105,8 +102,9 @@ void GOGU_RFLOG_EndActive(void)
     gScroll = 0u;
     gSessionActive = false;
 
-    if (gScreenToDisplay == DISPLAY_RF_LOG)
-        gUpdateDisplay = true;
+    /* Ending RX/TX already changes the main UI too, so one shared redraw is
+     * cheaper than testing which of the two screens is visible. */
+    gUpdateDisplay = true;
 }
 
 void GOGU_RFLOG_Tick500ms(void)

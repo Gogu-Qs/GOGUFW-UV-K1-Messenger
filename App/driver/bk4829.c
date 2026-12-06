@@ -39,6 +39,19 @@ static const uint16_t FSK_RogerTable[7] = {0xF1A2, 0x7446, 0x61A4, 0x6544, 0x4E8
 
 static uint16_t gBK4819_GpioOutState;
 
+#ifdef ENABLE_MESSENGER
+/* Keep the 40-cycle BK4829 setup/hold delay in eight instruction bytes.
+ * Cortex-M0+ with zero wait states: MOVS + 13 SUBS + 12 taken branches
+ * + one untaken branch + NOP = 40 cycles. */
+static inline __attribute__((always_inline)) void SHORT_DELAY(void)
+{
+    unsigned count;
+    __asm volatile("movs %0, #13\n"
+                   "1: sub %0, #1\n"
+                   "bne 1b\n"
+                   "nop" : "=&l"(count) : : "cc");
+}
+#else
 #define SHORT_DELAY()                                                          \
   __asm volatile("nop\n nop\n nop\n nop\n nop\n"                               \
                  "nop\n nop\n nop\n nop\n nop\n"                               \
@@ -48,6 +61,7 @@ static uint16_t gBK4819_GpioOutState;
                  "nop\n nop\n nop\n nop\n nop\n"                               \
                  "nop\n nop\n nop\n nop\n nop\n"                               \
                  "nop\n nop\n nop\n nop\n nop\n")
+#endif
 
 bool gRxIdleMode;
 

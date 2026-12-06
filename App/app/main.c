@@ -19,6 +19,9 @@
 #include "app/action.h"
 #include "app/app.h"
 #include "app/chFrScanner.h"
+#ifdef ENABLE_GOGUFW_CALLTX
+    #include "app/calltx.h"
+#endif
 #include "app/common.h"
 #ifdef ENABLE_FMRADIO_EMBEDDED
     #include "app/fm.h"
@@ -240,11 +243,7 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
                 CHFRSCANNER_Stop();
             }
 
-            gBackup_CROSS_BAND_RX_TX  = gEeprom.CROSS_BAND_RX_TX;
-            gEeprom.CROSS_BAND_RX_TX = CROSS_BAND_OFF;     
-
             SCANNER_Start(false);
-            gRequestDisplayScreen = DISPLAY_SCANNER;
             break;
 
         case KEY_5:
@@ -282,7 +281,7 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
 #if defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) || defined(ENABLE_FEAT_F4HWN_GAME)
             if (!beep) {
 #if defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
-                APP_MenuOpen(0xFFu);       // overlay-apps selector
+gAppMenuRequested = true;  // launch after the key dispatcher unwinds
 #else
                 APP_RunBreakout();         // resident game (no overlay support)
 #endif
@@ -312,7 +311,11 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
 
         case KEY_9:
             if (!beep) {
+#ifdef ENABLE_GOGUFW_CALLTX
+                CALLTX_Send();
+#else
                 ACTION_BackLight();
+#endif
             }
             else {
                 if (RADIO_CheckValidChannel(gEeprom.CHAN_1_CALL, false, 0)) {
@@ -349,6 +352,8 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
                     } else {
                         if (gEeprom.SQUELCH_LEVEL > 0) gEeprom.SQUELCH_LEVEL--;
                     }
+                    gSquelchDisplayCountdown_500ms = SQUELCH_DISPLAY_TIMEOUT_500MS;
+                    gUpdateDisplay = true;
                     gVfoConfigureMode = VFO_CONFIGURE;
                 }
 
@@ -971,11 +976,7 @@ static void MAIN_Key_STAR(bool bKeyPressed, bool bKeyHeld)
         }
 
         // scan the CTCSS/DCS code
-        gBackup_CROSS_BAND_RX_TX  = gEeprom.CROSS_BAND_RX_TX;
-        gEeprom.CROSS_BAND_RX_TX = CROSS_BAND_OFF;
-
         SCANNER_Start(true);
-        gRequestDisplayScreen = DISPLAY_SCANNER;
     }
     
     //gPttWasReleased = true; Fixed issue #138

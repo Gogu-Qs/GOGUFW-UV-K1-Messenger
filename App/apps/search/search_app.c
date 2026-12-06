@@ -362,42 +362,32 @@ __attribute__((section(".text.entry"))) void app_main(const app_api_t *api)
     A = api;
     G = APP_GoguApi(api); if (!G) return;
     mode = launch_mode();
-    const bool launched_from_menu = mode != SC_FREQ && mode != SC_TONE;
-    if (launched_from_menu)
+    if (mode != SC_FREQ && mode != SC_TONE) {
         mode = SC_FREQ;
-
-    for (;;) {
-        if (launched_from_menu) {
-            for (;;) {
-                draw_menu();
-                service_radio();
-                uint8_t k = get_key_press();
-                if (k == APP_KEY_EXIT) return;
-                if (k == APP_KEY_UP || k == APP_KEY_DOWN) mode = mode == SC_FREQ ? SC_TONE : SC_FREQ;
-                if (k == APP_KEY_MENU) break;
-            }
-        }
-
-        start();
         for (;;) {
+            draw_menu();
             service_radio();
             uint8_t k = get_key_press();
-            if (k == APP_KEY_EXIT || k == APP_KEY_PTT) break;
-            if (k == APP_KEY_MENU && found) {
-                if (save_dialog()) break;
-            } else if (k == APP_KEY_STAR) {
-                start();
-            }
-            poll(); A->delay_ms(20);
+            if (k == APP_KEY_EXIT) return;
+            if (k == APP_KEY_UP || k == APP_KEY_DOWN)
+                mode = mode == SC_FREQ ? SC_TONE : SC_FREQ;
+            if (k == APP_KEY_MENU) break;
         }
-        A->bk_write(REG_SCAN, 0x0244u); A->bk_write(REG_RX, 0u);
-
-        /* A shortcut is already owned by the main radio screen, so one EXIT
-         * returns there.  A normal Apps-menu launch keeps this overlay alive:
-         * the first EXIT returns to SEARCH, and EXIT there returns to Apps. */
-        if (!launched_from_menu)
-            return;
     }
+
+    start();
+    for (;;) {
+        service_radio();
+        uint8_t k = get_key_press();
+        if (k == APP_KEY_EXIT || k == APP_KEY_PTT) break;
+        if (k == APP_KEY_MENU && found) {
+            if (save_dialog()) break;
+        } else if (k == APP_KEY_STAR) {
+            start();
+        }
+        poll(); A->delay_ms(20);
+    }
+    A->bk_write(REG_SCAN, 0x0244u); A->bk_write(REG_RX, 0u);
 }
 
 uint64_t __aeabi_uidivmod(uint32_t n, uint32_t d) { return A->uidivmod(n, d); }

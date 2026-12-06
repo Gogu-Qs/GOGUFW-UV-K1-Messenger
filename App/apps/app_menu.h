@@ -18,6 +18,9 @@
 #define APPS_APP_MENU_H
 
 #include <stdint.h>
+#include <stdbool.h>
+
+extern bool gAppMenuRequested;
 
 /* Blocking "Apps" selector: scans the overlay-app slots, lists the committed
  * ones by name, and launches the chosen one. UP/DOWN move, MENU launches, EXIT

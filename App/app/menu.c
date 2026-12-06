@@ -20,6 +20,10 @@
     #include "py32f0xx.h"
 #endif
 #include "app/dtmf.h"
+#ifdef ENABLE_GOGUFW_CALLTX
+    #include "app/calltx.h"
+    #include "app/calltx_store.h"
+#endif
 #if defined(ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG) && defined(ENABLE_FMRADIO_EMBEDDED)
     #include "app/fm.h"
 #endif
@@ -28,6 +32,11 @@
     #include "app/action.h"
 #endif
 #include "app/menu.h"
+#ifdef ENABLE_MESSENGER
+#include "app/messenger_rf.h"
+#include "app/messenger_store.h"
+#endif
+#include "app/text_input.h"
 #include "app/scanner.h"
 #include "audio.h"
 #include "board.h"
@@ -42,6 +51,7 @@
 #endif
 #include "font.h"
 #include "frequencies.h"
+#include "fw_assets.h"
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
     #include "functions.h"
 #endif
@@ -233,15 +243,21 @@ typedef struct {
     uint8_t maximum;
 } MenuSetting;
 
-static const MenuSetting gMenuSettings[] = {
+static const MenuSetting gMenuSettingsAsset[] FW_ASSET = {
 #define MENU_SETTING(id, value, minimum, maximum) \
     { (unsigned char *)&(value), (id), (minimum), (maximum) },
 #include "menu_settings.def"
 #undef MENU_SETTING
 };
+static MenuSetting gMenuSettings[ARRAY_SIZE(gMenuSettingsAsset)];
+static bool gMenuSettingsLoaded;
 
 static const MenuSetting *MENU_FindSetting(uint8_t id)
 {
+    if (!gMenuSettingsLoaded) {
+        FW_ASSETS_COPY(gMenuSettings, gMenuSettingsAsset);
+        gMenuSettingsLoaded = true;
+    }
     for (unsigned i = 0; i < ARRAY_SIZE(gMenuSettings); i++)
         if (gMenuSettings[i].id == id)
             return &gMenuSettings[i];
@@ -318,6 +334,23 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             *pMax = ARRAY_SIZE(gSubMenu_ROGER) - 1;
             break;
 
+#ifdef ENABLE_GOGUFW_CALLTX
+        case MENU_CALL_TONE:
+            *pMax = 4;
+            break;
+        case MENU_CALL_VOL:
+            *pMax = 1;
+            break;
+#endif
+#ifdef ENABLE_MESSENGER
+        case MENU_MSG_CSG:  *pMax = 0; break;
+        case MENU_MSG_RX:
+        case MENU_MSG_ACK:
+        case MENU_MSG_BEEP:
+        case MENU_RNG_RSP:  *pMax = 1; break;
+        case MENU_MSG_LED:  *pMax = 2; break;
+#endif
+
         case MENU_PONMSG:
             //*pMin = 0;
             *pMax = ARRAY_SIZE(gSubMenu_PONMSG) - 1;
@@ -387,7 +420,7 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             *pMax = ARRAY_SIZE(gModulationStr) - 1;
             break;
 
-#ifndef ENABLE_FEAT_F4HWN
+#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
         case MENU_SCR:
             //*pMin = 0;
             *pMax = ARRAY_SIZE(gSubMenu_SCRAMBLER) - 1;
@@ -569,6 +602,38 @@ void MENU_AcceptSetting(void)
         default:
             return;
 
+#ifdef ENABLE_MESSENGER
+        case MENU_MSG_RX:   gMessengerConfig.msg_rx = gSubMenuSelection; MSG_STORE_SaveConfig(); break;
+        case MENU_MSG_ACK:  gMessengerConfig.msg_ack = gSubMenuSelection; MSG_STORE_SaveConfig(); break;
+        case MENU_MSG_BEEP: gMessengerConfig.msg_beep = gSubMenuSelection; MSG_STORE_SaveConfig(); break;
+        case MENU_MSG_LED:  gMessengerConfig.msg_led = gSubMenuSelection; MSG_STORE_SaveConfig(); break;
+        case MENU_RNG_RSP:  gMessengerConfig.rng_rsp = gSubMenuSelection; MSG_STORE_SaveConfig(); break;
+        case MENU_MSG_CSG:
+            if (edit_index >= 0) {
+                char *callsign = gMessengerConfig.callsign;
+                memcpy(callsign, edit, MSG_CALLSIGN_EDIT_LEN);
+                callsign[MSG_CALLSIGN_EDIT_LEN] = 0;
+                for (int i = MSG_CALLSIGN_EDIT_LEN - 1; i >= 0; --i) {
+                    if (callsign[i] == ' ' || callsign[i] == 0) callsign[i] = 0;
+                    else break;
+                }
+                if (!callsign[0]) strcpy(callsign, "UVK1");
+                MSG_STORE_SaveConfig();
+            }
+            break;
+#endif
+
+#ifdef ENABLE_GOGUFW_CALLTX
+        case MENU_CALL_TONE:
+            gCallTxTone = (uint8_t)gSubMenuSelection;
+            CALLTX_STORE_Save();
+            return;
+        case MENU_CALL_VOL:
+            gCallTxVol = (uint8_t)gSubMenuSelection;
+            CALLTX_STORE_Save();
+            return;
+#endif
+
         case MENU_SQL:
             gEeprom.SQUELCH_LEVEL = gSubMenuSelection;
             gVfoConfigureMode     = VFO_CONFIGURE;
@@ -649,7 +714,7 @@ void MENU_AcceptSetting(void)
             gRequestSaveChannel       = 1;
             return;
 
-#ifndef ENABLE_FEAT_F4HWN
+#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
         case MENU_SCR:
             gTxVfo->SCRAMBLING_TYPE = gSubMenuSelection;
             #if 0
@@ -711,6 +776,9 @@ void MENU_AcceptSetting(void)
                 SETTINGS_LoadCalibration();
                 gFlagReconfigureVfos = true;
                 gUpdateStatus        = true;
+#ifdef ENABLE_MESSENGER
+                MSG_RF_OnVoxModeChanged(gEeprom.VOX_SWITCH);
+#endif
                 break;
         #endif
 
@@ -1028,6 +1096,14 @@ void MENU_ShowCurrentSetting(void)
     }
     switch (menu_id)
     {
+#ifdef ENABLE_MESSENGER
+        case MENU_MSG_RX:   MSG_STORE_Init(); gSubMenuSelection = gMessengerConfig.msg_rx; break;
+        case MENU_MSG_CSG:  MSG_STORE_Init(); gSubMenuSelection = 0; break;
+        case MENU_MSG_ACK:  MSG_STORE_Init(); gSubMenuSelection = gMessengerConfig.msg_ack; break;
+        case MENU_MSG_BEEP: MSG_STORE_Init(); gSubMenuSelection = gMessengerConfig.msg_beep; break;
+        case MENU_MSG_LED:  MSG_STORE_Init(); gSubMenuSelection = gMessengerConfig.msg_led; break;
+        case MENU_RNG_RSP:  MSG_STORE_Init(); gSubMenuSelection = gMessengerConfig.rng_rsp; break;
+#endif
         case MENU_SQL:
             gSubMenuSelection = gEeprom.SQUELCH_LEVEL;
             break;
@@ -1118,7 +1194,7 @@ void MENU_ShowCurrentSetting(void)
             gSubMenuSelection = gTxVfo->CHANNEL_BANDWIDTH;
             break;
 
-#ifndef ENABLE_FEAT_F4HWN
+#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
         case MENU_SCR:
             gSubMenuSelection = gTxVfo->SCRAMBLING_TYPE;
             break;
@@ -1248,6 +1324,17 @@ void MENU_ShowCurrentSetting(void)
             gSubMenuSelection = gEeprom.ROGER;
             break;
 
+#ifdef ENABLE_GOGUFW_CALLTX
+        case MENU_CALL_TONE:
+            CALLTX_STORE_Init();
+            gSubMenuSelection = gCallTxTone;
+            break;
+        case MENU_CALL_VOL:
+            CALLTX_STORE_Init();
+            gSubMenuSelection = gCallTxVol;
+            break;
+#endif
+
         case MENU_AM:
             gSubMenuSelection = gTxVfo->Modulation;
             break;
@@ -1368,26 +1455,28 @@ void MENU_ShowCurrentSetting(void)
 }
 
 static KEY_Code_t edit_last_key = 255;
-static uint8_t edit_char_index = 0;
+static TEXT_INPUT_Editor_t s_menuTextEditor;
+uint8_t gMenuTextEditorMode;
 
-static const char* const char_map[10] = {
-    " 0",                           // KEY_0
-    ".,-()@/\\+=*#<>[]~1",          // KEY_1
-    "abc2",                         // KEY_2
-    "def3",                         // KEY_3
-    "ghi4",                         // KEY_4
-    "jkl5",                         // KEY_5
-    "mno6",                         // KEY_6
-    "pqrs7",                        // KEY_7
-    "tuv8",                         // KEY_8
-    "wxyz9"                         // KEY_9
-};
+static bool MENU_IsTextEditMenuItemId(const int m)
+{
+    return m == MENU_MEM_NAME
+#ifdef ENABLE_MESSENGER
+        || m == MENU_MSG_CSG
+#endif
+        ;
+}
+
+static uint8_t MENU_TextEditMaxLen(void)
+{
+#ifdef ENABLE_MESSENGER
+    if (UI_MENU_GetCurrentMenuId() == MENU_MSG_CSG) return MSG_CALLSIGN_EDIT_LEN;
+#endif
+    return 10u;
+}
 
 static bool MENU_IsEditingName() {
-    return !gCssBackgroundScan
-        && UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME
-        && gIsInSubMenu
-        && edit_index >= 0;
+    return edit_index >= 0 && MENU_IsTextEditMenuItemId(UI_MENU_GetCurrentMenuId());
 }
 
 static void MENU_Key_0_to_9(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
@@ -1397,8 +1486,9 @@ static void MENU_Key_0_to_9(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
     int32_t  Max;
     uint16_t Value = 0;
 
-    if (!bKeyPressed)
-        return;
+    if (MENU_IsTextEditMenuItemId(UI_MENU_GetCurrentMenuId()) && edit_index >= 0) {
+        if (bKeyPressed != bKeyHeld) return;
+    } else if (!bKeyPressed) return;
 
     gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
 
@@ -1422,43 +1512,13 @@ static void MENU_Key_0_to_9(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         return;
     }
 
-    if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME && edit_index >= 0)
-    {   // currently editing the channel name
-        if (edit_index >= 10)
-            return;
-
-        uint8_t key_idx = Key - KEY_0;
-
-        if (bKeyHeld)
-        {
-            edit[edit_index] = '0' + key_idx;
-            edit_last_key = 255;
-            
-            gRequestDisplayScreen = DISPLAY_MENU;
-            return;
-        }
-
-        if (Key != edit_last_key)
-        {
-            edit_last_key = Key;
-            edit_char_index = 0;
-        }
-        else
-        {
-            edit_char_index++;
-            if (char_map[key_idx][edit_char_index] == '\0')
-            {
-                edit_char_index = 0;
-            }
-        }
-
-        char c = char_map[key_idx][edit_char_index];
-        if (edit_is_uppercase && c >= 'a' && c <= 'z')
-        {
-            c -= 32;
-        }
-        edit[edit_index] = c;
-
+    if (MENU_IsTextEditMenuItemId(UI_MENU_GetCurrentMenuId()) && edit_index >= 0)
+    {
+        if (bKeyHeld) TEXT_INPUT_HandleLongKey(&s_menuTextEditor, Key);
+        else TEXT_INPUT_HandleKey(&s_menuTextEditor, Key);
+        edit_is_uppercase = s_menuTextEditor.upper;
+        gMenuTextEditorMode = s_menuTextEditor.mode;
+        edit_index = s_menuTextEditor.len;
         gRequestDisplayScreen = DISPLAY_MENU;
         return;
     }
@@ -1672,32 +1732,10 @@ static void MENU_Key_EXIT(bool bKeyPressed, bool bKeyHeld)
 
     if (MENU_IsEditingName())
     {
-        if (!bKeyPressed)
-        {
-            if (bKeyHeld)
-                return; // release after a long press, keep editing
-
-            if (edit_index == 0)
-                goto Skip;
-
-            if (edit_index > 0)
-            {   // step back one character while editing the channel name
-                edit_index--;
-                edit_last_key = 255;
-                gAskForConfirmation = 0;
-                gRequestDisplayScreen = DISPLAY_MENU;
-            }
-
-            return;
-        }
-
-        if (!bKeyHeld)
-        {   // wait to see if the user wants a short exit or a long backspace
-            gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
-            return;
-        }
-
-Skip:
+        if (!bKeyPressed || bKeyHeld) return;
+        memcpy(edit, edit_original, sizeof(edit));
+        edit_index = -1;
+        edit_last_key = 255;
 
         /* Backlight related menus set full brightness. Set it back to the configured value,
            just in case we are editing from one of them. */
@@ -1728,7 +1766,16 @@ Skip:
         {
             if (gInputBoxIndex == 0 || UI_MENU_GetCurrentMenuId() != MENU_OFFSET)
             {
-                goto Skip;
+                BACKLIGHT_TurnOn();
+                gAskForConfirmation = 0;
+                gIsInSubMenu        = false;
+                gInputBoxIndex      = 0;
+                gFlagRefreshSetting = true;
+#ifdef ENABLE_VOICE
+                gAnotherVoiceID = VOICE_ID_CANCEL;
+#endif
+                gRequestDisplayScreen = DISPLAY_MENU;
+                return;
             }
             else
             {
@@ -1867,30 +1914,41 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
             edit_index          = -1;
         }
 
-        return;
+        if (!MENU_IsTextEditMenuItemId(m))
+            return;
     }
 
-    if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME)
+    if (MENU_IsTextEditMenuItemId(UI_MENU_GetCurrentMenuId()))
     {
+        const uint8_t edit_max_len = MENU_TextEditMaxLen();
         if (edit_index < 0)
-        {   // enter channel name edit mode
-            if (!RADIO_CheckValidChannel(gSubMenuSelection, false, 0))
-                return;
-
-            SETTINGS_FetchChannelName(edit, gSubMenuSelection);
+        {
+            if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME) {
+                if (!RADIO_CheckValidChannel(gSubMenuSelection, false, 0)) return;
+                SETTINGS_FetchChannelName(edit, gSubMenuSelection);
+            }
+#ifdef ENABLE_MESSENGER
+            else {
+                MSG_STORE_Init();
+                memset(edit, 0, sizeof(edit));
+                strncpy(edit, gMessengerConfig.callsign, MSG_CALLSIGN_EDIT_LEN);
+            }
+#endif
 
             // pad the channel name out with ' '
             size_t len = strlen(edit);
-            if (len < 10)
-            {
-                memset(edit + len, ' ', 10 - len);
-                edit[10] = '\0';
-            }
+            if (len < edit_max_len) memset(edit + len, ' ', edit_max_len - len);
+            edit[edit_max_len] = '\0';
 
-            edit_index = 0;  // 'edit_index' is going to be used as the cursor position
             edit_last_key = 255;
-            edit_char_index = 0;
-            edit_is_uppercase = false;
+            edit_is_uppercase = true;
+            uint8_t tlen = edit_max_len;
+            while (tlen && (edit[tlen - 1u] == ' ' || edit[tlen - 1u] == (char)0xff)) tlen--;
+            edit[tlen] = 0;
+            TEXT_INPUT_Start(&s_menuTextEditor, edit, edit_max_len);
+            edit_is_uppercase = s_menuTextEditor.upper;
+            gMenuTextEditorMode = s_menuTextEditor.mode;
+            edit_index = s_menuTextEditor.len;
 
             // make a copy so we can test for change when exiting the menu item
             memcpy(edit_original, edit, sizeof(edit_original));
@@ -1898,16 +1956,11 @@ static void MENU_Key_MENU(const bool bKeyPressed, const bool bKeyHeld)
             return;
         }
         else
-        if (edit_index >= 0 && edit_index < 10)
-        {   // editing the channel name characters
+        if (edit_index >= 0 && edit_index < edit_max_len)
+        {
             edit_last_key = 255;
-
-            if (bKeyHeld) {
-                edit_index = 10;
-            }
-            else if (++edit_index < 10) {
-                return;
-            }
+            TEXT_INPUT_Commit(&s_menuTextEditor);
+            edit_index = edit_max_len;
 
             // exit
             gFlagAcceptSetting  = false;
@@ -2040,17 +2093,15 @@ static void MENU_Key_STAR(const bool bKeyPressed, const bool bKeyHeld)
 
     gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
 
-    if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME && edit_index >= 0)
-    {   // currently editing the channel name
-
-        if (edit_index < 10)
-        {
-            edit[edit_index] = !bKeyHeld ? '-' : '*';
-            edit_last_key = 255;
-
+    if (MENU_IsTextEditMenuItemId(UI_MENU_GetCurrentMenuId()) && edit_index >= 0)
+    {
+        if (!bKeyHeld) {
+            TEXT_INPUT_HandleKey(&s_menuTextEditor, KEY_STAR);
+            edit_is_uppercase = s_menuTextEditor.upper;
+            gMenuTextEditorMode = s_menuTextEditor.mode;
+            edit_index = s_menuTextEditor.len;
             gRequestDisplayScreen = DISPLAY_MENU;
         }
-
         return;
     }
 
@@ -2129,26 +2180,8 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
         Direction = -Direction;
     }
 
-    if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME && gIsInSubMenu && edit_index >= 0)
-    {   // change the character
-        if (edit_index < 10 && Direction != 0)
-        {
-            const char   unwanted[] = "$%&!\"':;?^`|{}_";
-            char         c          = edit[edit_index] + Direction;
-            unsigned int i          = 0;
-            while (i < sizeof(unwanted) && c >= 32 && c <= 126)
-            {
-                if (c == unwanted[i++])
-                {   // choose next character
-                    c += Direction;
-                    i = 0;
-                }
-            }
-            edit[edit_index] = (c < 32) ? 126 : (c > 126) ? 32 : c;
-            edit_last_key = 255;
-
-            gRequestDisplayScreen = DISPLAY_MENU;
-        }
+    if (MENU_IsTextEditMenuItemId(UI_MENU_GetCurrentMenuId()) && gIsInSubMenu && edit_index >= 0)
+    {
         return;
     }
 
@@ -2209,6 +2242,19 @@ static void MENU_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
 
         default:
             MENU_ClampSelection(Direction);
+#ifdef ENABLE_GOGUFW_CALLTX
+            if (m == MENU_CALL_TONE) {
+                gBeepToPlay = BEEP_NONE;
+                gRequestDisplayScreen = DISPLAY_MENU;
+                GUI_DisplayScreen();
+                CALLTX_Preview((uint8_t)gSubMenuSelection);
+            } else if (m == MENU_ROGER) {
+                gBeepToPlay = BEEP_NONE;
+                gRequestDisplayScreen = DISPLAY_MENU;
+                GUI_DisplayScreen();
+                CALLTX_PreviewRoger((uint8_t)gSubMenuSelection);
+            }
+#endif
             gRequestDisplayScreen = DISPLAY_MENU;
             return;
     }
@@ -2280,21 +2326,13 @@ void MENU_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             MENU_Key_STAR(bKeyPressed, bKeyHeld);
             break;
         case KEY_F:
-            if (UI_MENU_GetCurrentMenuId() == MENU_MEM_NAME && edit_index >= 0)
-            {   // currently editing the channel name
-                if (!bKeyPressed)
-                    break;
-
-                gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
-
-                if (edit_index < 10)
-                {
-                    if (bKeyHeld)
-                        edit[edit_index] = '#';
-
-                    edit_is_uppercase = !edit_is_uppercase;
-                    edit_last_key = 255;
-
+            if (MENU_IsTextEditMenuItemId(UI_MENU_GetCurrentMenuId()) && edit_index >= 0)
+            {
+                if (bKeyPressed && !bKeyHeld) {
+                    TEXT_INPUT_HandleKey(&s_menuTextEditor, KEY_F);
+                    edit_is_uppercase = s_menuTextEditor.upper;
+                    gMenuTextEditorMode = s_menuTextEditor.mode;
+                    edit_index = s_menuTextEditor.len;
                     gRequestDisplayScreen = DISPLAY_MENU;
                 }
                 break;

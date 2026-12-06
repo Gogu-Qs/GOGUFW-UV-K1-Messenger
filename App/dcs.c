@@ -16,10 +16,16 @@
 
 #include <stddef.h>
 #include "dcs.h"
+#include "fw_assets.h"
 #include "misc.h"
 
 // CTCSS Hz * 10
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+uint16_t CTCSS_Options[50];
+static const uint16_t CTCSS_OptionsAsset[50] FW_ASSET = {
+#else
 const uint16_t CTCSS_Options[50] = {
+#endif
      670,  693,  719,  744,  770,  797,  825,  854,  885,  915,
      948,  974, 1000, 1035, 1072, 1109, 1148, 1188, 1230, 1273,
     1318, 1365, 1413, 1462, 1514, 1567, 1598, 1622, 1655, 1679,
@@ -34,7 +40,12 @@ static const uint8_t CTCSS_ExtraIdx[12] = {
 };
 
 // Sorted DCS codes: bit 8 is clear for indices 0..63, set for 64..103.
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+static uint8_t DCS_OptionsLow[DCS_OPTION_COUNT];
+static const uint8_t DCS_OptionsLowAsset[DCS_OPTION_COUNT] FW_ASSET = {
+#else
 static const uint8_t DCS_OptionsLow[DCS_OPTION_COUNT] = {
+#endif
     0x13, 0x15, 0x16, 0x19, 0x1A, 0x1E, 0x23, 0x27,
     0x29, 0x2B, 0x2C, 0x35, 0x39, 0x3A, 0x3B, 0x3C,
     0x4C, 0x4D, 0x4E, 0x52, 0x55, 0x59, 0x5A, 0x5C,
@@ -49,6 +60,14 @@ static const uint8_t DCS_OptionsLow[DCS_OPTION_COUNT] = {
     0x8A, 0x94, 0x97, 0x99, 0x9A, 0xAC, 0xB2, 0xB4,
     0xC3, 0xCA, 0xD3, 0xD9, 0xDA, 0xDC, 0xE3, 0xEC,
 };
+
+void DCS_Init(void)
+{
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+    FW_ASSETS_COPY(CTCSS_Options, CTCSS_OptionsAsset);
+    FW_ASSETS_COPY(DCS_OptionsLow, DCS_OptionsLowAsset);
+#endif
+}
 
 uint16_t DCS_GetOption(uint8_t Option)
 {

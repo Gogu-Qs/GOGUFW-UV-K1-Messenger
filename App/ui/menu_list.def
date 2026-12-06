@@ -31,7 +31,7 @@
     MENU_ITEM("TxODir",      MENU_SFT_D         ) // was "SFT_D"
     MENU_ITEM("TxOffs",      MENU_OFFSET        ) // was "OFFSET"
     MENU_ITEM("W/N",         MENU_W_N           )
-#ifndef ENABLE_FEAT_F4HWN
+#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
     MENU_ITEM("Scramb",      MENU_SCR           ) // was "SCR"
 #endif
     MENU_ITEM("BusyCL",      MENU_BCL           ) // was "BCL"
@@ -148,6 +148,18 @@
 #ifdef ENABLE_FEAT_F4HWN_SET_FNT
     MENU_ITEM("SetFnt",      MENU_SET_FNT       )
 #endif
+#endif
+#ifdef ENABLE_GOGUFW_CALLTX
+    MENU_ITEM("CllTon",      MENU_CALL_TONE     )
+    MENU_ITEM("CllVol",      MENU_CALL_VOL      )
+#endif
+#ifdef ENABLE_MESSENGER
+    MENU_ITEM("MsgRx",       MENU_MSG_RX        )
+    MENU_ITEM("CllSgn",      MENU_MSG_CSG       )
+    MENU_ITEM("MsgAck",      MENU_MSG_ACK       )
+    MENU_ITEM("MsgBep",      MENU_MSG_BEEP      )
+    MENU_ITEM("MsgLed",      MENU_MSG_LED       )
+    MENU_ITEM("RngRsp",      MENU_RNG_RSP       )
 #endif
     // hidden menu items from here on
     // enabled if pressing both the PTT and upper side button at power-on

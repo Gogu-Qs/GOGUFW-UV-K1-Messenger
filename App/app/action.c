@@ -18,10 +18,27 @@
 #include <string.h>
 
 #include "app/action.h"
+#ifdef ENABLE_MESSENGER
+#include "app/messenger_rf.h"
+#endif
 #include "app/app.h"
 #include "app/chFrScanner.h"
 #include "app/common.h"
 #include "app/dtmf.h"
+#include "app/generic.h"
+#include "fw_assets.h"
+#ifdef ENABLE_MESSENGER
+    #include "app/messenger.h"
+#endif
+#ifdef ENABLE_GOGUFW_RF_LOG_LITE
+    #include "app/rf_log.h"
+#endif
+#ifdef ENABLE_GOGUFW_CALLTX
+    #include "app/calltx.h"
+#endif
+#ifdef ENABLE_REGA
+    #include "app/rega.h"
+#endif
 #ifdef ENABLE_FLASHLIGHT
     #include "app/flashlight.h"
 #endif
@@ -76,7 +93,39 @@ static void ACTION_1750(void);
 
 inline static void ACTION_ScanRestart() { ACTION_Scan(true); };
 
-void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
+#ifdef ENABLE_MESSENGER
+static void ACTION_Messenger(void)
+{
+    if (gScreenToDisplay == DISPLAY_MESSENGER && MSG_IsHomeOpen())
+        GENERIC_ExitApplication();
+    else
+        MSG_Open();
+}
+
+static void ACTION_Heard(void)
+{
+    if (gScreenToDisplay == DISPLAY_MESSENGER && MSG_RangeIsOpen())
+        GENERIC_ExitApplication();
+    else
+        MSG_RangeOpen();
+}
+#endif
+
+#ifdef ENABLE_GOGUFW_CALLTX
+static void ACTION_CallTx(void) { CALLTX_Send(); }
+#endif
+
+#ifdef ENABLE_GOGUFW_RF_LOG_LITE
+static void ACTION_RfLogLite(void)
+{
+    if (gScreenToDisplay == DISPLAY_RF_LOG)
+        GENERIC_ExitApplication();
+    else
+        GOGU_RFLOG_Open();
+}
+#endif
+
+static void (*const action_opt_table_asset[ACTION_OPT_LEN])(void) FW_ASSET = {
     [ACTION_OPT_NONE] = &FUNCTION_NOP,
     [ACTION_OPT_POWER] = &ACTION_Power,
     [ACTION_OPT_MONITOR] = &ACTION_Monitor,
@@ -136,9 +185,23 @@ void (*const action_opt_table[ACTION_OPT_LEN])(void) = {
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     [ACTION_OPT_TONECALL] = &ACTION_ToneCall,
 #endif
+#ifdef ENABLE_MESSENGER
+    [ACTION_OPT_MESSENGER] = &ACTION_Messenger,
+    [ACTION_OPT_HEARD] = &ACTION_Heard,
+#endif
+#ifdef ENABLE_GOGUFW_CALLTX
+    [ACTION_OPT_CALLTX] = &ACTION_CallTx,
+#endif
+#ifdef ENABLE_GOGUFW_RF_LOG_LITE
+    [ACTION_OPT_RF_LOG_LITE] = &ACTION_RfLogLite,
+#endif
+#ifdef ENABLE_REGA
+    [ACTION_OPT_REGA_ALARM] = &ACTION_RegaAlarm,
+    [ACTION_OPT_REGA_TEST] = &ACTION_RegaTest,
+#endif
 };
 
-static_assert(ARRAY_SIZE(action_opt_table) == ACTION_OPT_LEN);
+static_assert(ARRAY_SIZE(action_opt_table_asset) == ACTION_OPT_LEN);
 static_assert(ACTION_OPT_RXTX_LOG == 18);
 static_assert(ACTION_OPT_BEAM == 19);
 static_assert(ACTION_OPT_POWER_HIGH == 20);
@@ -146,11 +209,22 @@ static_assert(ACTION_OPT_REMOVE_OFFSET == 21);
 static_assert(ACTION_OPT_FOXHUNT == 22);
 static_assert(ACTION_OPT_BEACON == 23);
 static_assert(ACTION_OPT_TONECALL == 24);
+static_assert(ACTION_OPT_MESSENGER == 25);
+static_assert(ACTION_OPT_REGA_TEST == 30);
 
-bool ACTION_IsAvailable(uint8_t action)
+typedef void (*action_handler_t)(void);
+
+static action_handler_t ACTION_GetHandler(uint8_t action)
 {
-    if (action >= ACTION_OPT_LEN || action_opt_table[action] == NULL)
-        return false;
+    if (action >= ACTION_OPT_LEN)
+        return NULL;
+
+    /* Only one entry is needed at a time. Avoid keeping an asset-table copy
+     * in the same RAM budget as native overlay stacks. */
+    action_handler_t handler;
+    FW_ASSETS_Read(&action_opt_table_asset[action], &handler, sizeof(handler));
+    if (!handler)
+        return NULL;
 
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
     /* An action that opens an overlay app is available once an app holds
@@ -170,12 +244,18 @@ bool ACTION_IsAvailable(uint8_t action)
         case ACTION_OPT_BEAM:     shortcut = APP_SHORTCUT_BEAM;     break;
 #endif
         case ACTION_OPT_TONECALL: shortcut = APP_SHORTCUT_TONECALL; break;
-        default:                  return true;
+        default:                  return handler;
     }
-    return APP_OverlayShortcutInstalled(shortcut);
+    if (!APP_OverlayShortcutInstalled(shortcut))
+        return NULL;
 #endif
 
-    return true;
+    return handler;
+}
+
+bool ACTION_IsAvailable(uint8_t action)
+{
+    return ACTION_GetHandler(action) != NULL;
 }
 
 void ACTION_Power(void)
@@ -373,7 +453,8 @@ inline static bool ACTION_IsBlockedInFM(uint8_t action)
 
 static void ACTION_Execute(uint8_t action)
 {
-    if (!ACTION_IsAvailable(action)) {
+    const action_handler_t handler = ACTION_GetHandler(action);
+    if (!handler) {
         gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
         return;
     }
@@ -386,7 +467,7 @@ static void ACTION_Execute(uint8_t action)
 #endif
 
     gBeepToPlay = BEEP_1KHZ_60MS_OPTIONAL;
-    action_opt_table[action]();
+    handler();
 }
 
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
@@ -675,6 +756,9 @@ void ACTION_Vox(void)
     gRequestSaveSettings = true;
     gFlagReconfigureVfos = true;
     gUpdateStatus        = true;
+#ifdef ENABLE_MESSENGER
+    MSG_RF_OnVoxModeChanged(gEeprom.VOX_SWITCH);
+#endif
 
     #ifdef ENABLE_VOICE
         gAnotherVoiceID  = VOICE_ID_VOX;
@@ -815,25 +899,27 @@ void ACTION_BackLight(void)
 
 void ACTION_BackLightOnDemand(void)
 {
-    if(gBackLight == false)
-    {
+    if (!gBackLight) {
+        /* First F+8: force the backlight on and remember the user's normal
+         * timeout.  The override is deliberately not persisted. */
         gBacklightTimeOriginal = gEeprom.BACKLIGHT_TIME;
         gEeprom.BACKLIGHT_TIME = 61;
         gBackLight = true;
-    }
-    else
-    {
-        if(gBacklightBrightnessOld == gEeprom.BACKLIGHT_MAX)
-        {
-            gEeprom.BACKLIGHT_TIME = 0;
-        }
+        BACKLIGHT_TurnOn();
+    } else if (gEeprom.BACKLIGHT_TIME == 61) {
+        /* Second F+8: force it dark.  Do not infer this state from the PWM
+         * fade brightness: v7 can update that asynchronously. */
+        gEeprom.BACKLIGHT_TIME = 0;
+        BACKLIGHT_TurnOff();
+    } else {
+        /* Third F+8: leave override mode and restore normal firmware timing. */
+        gEeprom.BACKLIGHT_TIME = gBacklightTimeOriginal;
+        gBackLight = false;
+        if (gEeprom.BACKLIGHT_TIME == 0)
+            BACKLIGHT_TurnOff();
         else
-        {
-            gEeprom.BACKLIGHT_TIME = 61;
-        }
+            BACKLIGHT_TurnOn();
     }
-    
-    BACKLIGHT_TurnOn();
 }
 
 void ACTION_Mute(void)

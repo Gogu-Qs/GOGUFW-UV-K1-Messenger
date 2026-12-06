@@ -28,13 +28,13 @@ def profile(text, pos=None, hemi=0, ssid=7, path=1, symbol=5, callsign=""):
     pos = pos or [4, 8, 5, 0, 9, 0, 0, 0, 2, 1, 6, 2, 5]
     return struct.pack("<IBBBB", 0x37435041, len(raw), path << 4 | ssid,
                        symbol, hemi) + bytes(pos) + raw.ljust(89, b" ") + \
-        bytes([len(call)]) + call.ljust(6, b" ")
+        bytes([len(call)]) + call.ljust(6, b" ") + struct.pack("<IB", 144800, 6)
 
 
 def main():
     blob, defs = assets()
     preset_names = [b"CUSTOM", b"PORTABLE", b"MOBILE", b"QRP", b"TEST"]
-    menu_names = [b"Call", b"SSID", b"Lat", b"Lon", b"Path", b"Symbol", b"Comm."]
+    menu_names = [b"Call", b"SSID", b"Lat", b"Lon", b"Path", b"Symbol", b"Comm.", b"Freq", b"Power"]
     path_names = [b"DIRECT", b"WIDE1-1", b"WIDE1-1,WIDE2-1", b"ARISS"]
     presets = [
         b"Portable, UV-K5/K1 F4HWN firmware (github.com/armel)",
@@ -51,10 +51,10 @@ def main():
         magic == 0x31505843,
         target.rstrip(b"\0") == b"APRS TX",
         offset == 0,
-        length == 117,
+        length == 122,
         reserved == 0,
         target_magic == 0x37435041,
-        defs["PROFILE_LEN"] == 117,
+        defs["PROFILE_LEN"] == 122,
         defs["SYM_COUNT"] == 48,
         defs["SYM_CODES"] + defs["SYM_CODES_LEN"] == defs["UI_SIZE"],
         defs["KEYMAP"] == defs["UI_SIZE"],

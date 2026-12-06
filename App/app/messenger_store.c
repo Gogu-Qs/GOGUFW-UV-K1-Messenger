@@ -2,19 +2,24 @@
 #include <string.h>
 
 #include "app/messenger_store.h"
-#include "app/messenger_packet.h"
 #include "audio.h"
 #include "driver/py25q16.h"
+#include "fw_assets.h"
+#include "gogufw_storage.h"
 #include "misc.h"
 
-/* The vault uses the unused tail of the active, banked F4HWN config area. */
+/* Shared 64 KiB GoGu Message Vault, outside F4HWN config/firmware/app/assets. */
 #define BANK_MAGIC 0x474D4235u
 #define REC_MAGIC 0x474D5235u
-#define BANK_A 0x0000B000u
-#define BANK_B 0x0000D000u
+#define BANK_A GOGU_MSG_VAULT_BASE
+#define BANK_B 0x001B4000u
 #define BANK_SIZE 0x2000u
 #define SECTOR_SIZE 0x1000u
+#define BANK_FORMAT 2u
+#define BANK_META_PREFIX ((uint32_t)BANK_FORMAT << 24 | (uint32_t)(BANK_SIZE / SECTOR_SIZE) << 16)
 #define LEGACY_CFG 0x00012000u
+#define LEGACY_VERSION 7u
+#define LEGACY_MANAGED 0xA5u
 #define REC_INBOX 1u
 #define REC_OUTBOX 2u
 #define REC_CONFIG 3u
@@ -47,6 +52,11 @@ typedef struct __attribute__((packed)) {
 } LegacyConfig;
 
 #define REC_SIZE(n) ((sizeof(RecordHeader) + (n) + 3u) & ~3u)
+_Static_assert(BANK_A + BANK_SIZE == BANK_B &&
+               BANK_B + BANK_SIZE <= GOGU_MSG_VAULT_END &&
+               GOGU_MIGRATION_END == GOGU_MSG_VAULT_BASE &&
+               GOGU_MSG_VAULT_END == GOGU_GUARD_BASE,
+               "message vault banks exceed their reserved partition");
 _Static_assert(sizeof(RecordHeader) == 16u, "vault record header");
 _Static_assert(sizeof(ConfigPayload) <= UINT8_MAX, "vault config record");
 _Static_assert(sizeof(BankHeader) + REC_SIZE(sizeof(ConfigPayload)) +
@@ -58,20 +68,34 @@ _Static_assert(sizeof(BankHeader) + REC_SIZE(sizeof(ConfigPayload)) +
 
 MSG_Config_t gMessengerConfig;
 static ConfigPayload cfg;
-static char drafts[MSG_DRAFT_CAPACITY][MSG_TEXT_LEN + 1];
+/* Drafts stay persistent in the vault; this small cache avoids a flash read
+ * and a temporary record buffer every time the compose screen is opened. */
+static char drafts[MSG_DRAFT_CAPACITY][MSG_TEXT_LEN + 1u];
 static MsgIndex inbox[MSG_INBOX_CAPACITY], outbox[MSG_OUTBOX_CAPACITY];
-static uint8_t inbox_count, outbox_count, draft_mask;
+static uint8_t inbox_count, outbox_count;
 static uint32_t bank_base, bank_gen, write_addr, next_object;
 static uint16_t next_seq;
-static bool initialized, config_seen;
+static bool initialized, config_seen, vault_conflict;
+static uint32_t append(uint32_t object, uint8_t kind, uint8_t flags,
+                       const void *payload, uint8_t len);
 
+/* Store initialization is already held until FW_ASSETS_IsValid(), so the
+ * first-boot templates can live in the matching external asset pack. */
+static const char default_drafts[MSG_DRAFT_CAPACITY][16] FW_ASSET = {
+    "OK", "NEED HELP", "WHERE ARE YOU?", "ON THE WAY",
+    "ARRIVED SAFE", "CALL ME", "NEGATIVE", "BATTERY LOW"
+};
+
+/* Keep the small bitwise CRC; GCC 15's table form costs 512 resident bytes. */
+__attribute__((optimize("Oz", "no-tree-loop-optimize")))
 static uint16_t crc_add(uint16_t crc, const void *data, uint32_t size)
 {
     const uint8_t *p = data;
     while (size--) {
         crc ^= (uint16_t)*p++ << 8;
         for (uint8_t i = 0; i < 8u; i++)
-            crc = (crc & 0x8000u) ? (uint16_t)((crc << 1) ^ 0x1021u) : (uint16_t)(crc << 1);
+            crc = (uint16_t)((crc << 1) ^
+                  (0x1021u & (uint16_t)(0u - (crc >> 15))));
     }
     return crc;
 }
@@ -81,22 +105,29 @@ static uint16_t rec_crc(const RecordHeader *h, const void *payload)
                          offsetof(RecordHeader, crc) - offsetof(RecordHeader, object_id));
     return crc_add(c, payload, h->length);
 }
+static uint32_t bank_meta(uint32_t generation)
+{
+    const struct __attribute__((packed)) {
+        uint32_t magic, generation, generation_inv;
+        uint16_t size;
+        uint8_t format, sectors;
+    } signed_fields = {
+        BANK_MAGIC, generation, ~generation, BANK_SIZE,
+        BANK_FORMAT, BANK_SIZE / SECTOR_SIZE
+    };
+    return BANK_META_PREFIX | crc_add(0xFFFFu, &signed_fields, sizeof(signed_fields));
+}
 static uint32_t rec_size(uint8_t len) { return REC_SIZE(len); }
 static bool newer(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0; }
 
 static void defaults(void)
 {
-    static const char *const d[MSG_DRAFT_CAPACITY] = {
-        "OK", "NEED HELP", "WHERE ARE YOU?", "ON THE WAY",
-        "ARRIVED SAFE", "CALL ME", "NEGATIVE", "BATTERY LOW"
-    };
     memset(&cfg, 0, sizeof(cfg));
     memset(drafts, 0, sizeof(drafts));
     cfg.msg_rx = cfg.msg_beep = cfg.msg_led = cfg.rng_rsp = 1u;
     cfg.call_vol = 1u;
     cfg.next_msg_id = 1u;
     strncpy(cfg.callsign, "UVK1", MSG_CALLSIGN_EDIT_LEN);
-    for (uint8_t i = 0; i < MSG_DRAFT_CAPACITY; i++) strncpy(drafts[i], d[i], MSG_TEXT_LEN);
 }
 static void to_runtime(void)
 {
@@ -116,19 +147,77 @@ static void from_runtime(void)
     memset(cfg.callsign, 0, sizeof(cfg.callsign));
     strncpy(cfg.callsign, gMessengerConfig.callsign, MSG_CALLSIGN_EDIT_LEN);
 }
-static void load_legacy(void)
+
+static void mirror_legacy(void)
 {
     LegacyConfig old;
-    defaults();
+    PY25Q16_ReadBuffer(LEGACY_CFG, &old, sizeof(old));
+    if (old.magic != 0x47u || old.version != LEGACY_VERSION)
+        memset(&old, 0, sizeof(old));
+    old.magic = 0x47u;
+    old.version = LEGACY_VERSION;
+    old.msg_rx = cfg.msg_rx; old.msg_ack = cfg.msg_ack;
+    old.msg_beep = cfg.msg_beep; old.msg_led = cfg.msg_led;
+    old.rng_rsp = cfg.rng_rsp; old.next_msg_id = cfg.next_msg_id;
+    old.call_tone = cfg.call_tone; old.call_vol = cfg.call_vol;
+    old.pad = LEGACY_MANAGED;
+    memset(old.callsign, 0, sizeof(old.callsign));
+    memcpy(old.callsign, cfg.callsign, sizeof(old.callsign));
+    memcpy(old.drafts, drafts, sizeof(old.drafts));
+    PY25Q16_WriteBuffer(LEGACY_CFG, &old, sizeof(old), false);
+}
+
+/* CHIRP writes the managed flat mirror. Import only mirrors marked by this
+ * firmware; an old pre-vault sector must never overwrite saved v5 drafts. */
+static void import_managed_legacy(void)
+{
+    LegacyConfig old;
+    PY25Q16_ReadBuffer(LEGACY_CFG, &old, sizeof(old));
+    if (old.magic != 0x47u || old.version != LEGACY_VERSION ||
+        old.pad != LEGACY_MANAGED)
+        return;
+
+    bool config_changed = false;
+#define IMPORT_CFG(field, valid) do { \
+        if ((valid) && cfg.field != old.field) { cfg.field = old.field; config_changed = true; } \
+    } while (0)
+    IMPORT_CFG(msg_rx, old.msg_rx <= 1u);
+    IMPORT_CFG(msg_ack, old.msg_ack <= 1u);
+    IMPORT_CFG(msg_beep, old.msg_beep <= 1u);
+    IMPORT_CFG(msg_led, old.msg_led <= 2u);
+    IMPORT_CFG(rng_rsp, old.rng_rsp <= 1u);
+    IMPORT_CFG(call_tone, old.call_tone <= 4u);
+    IMPORT_CFG(call_vol, old.call_vol <= 1u);
+#undef IMPORT_CFG
+    old.callsign[MSG_CALLSIGN_EDIT_LEN] = 0;
+    if (old.callsign[0] && memcmp(cfg.callsign, old.callsign, sizeof(cfg.callsign))) {
+        memcpy(cfg.callsign, old.callsign, sizeof(cfg.callsign)); config_changed = true;
+    }
+    if (config_changed)
+        append(0u, REC_CONFIG, 0u, &cfg, sizeof(cfg));
+
+    for (uint8_t i = 0; i < MSG_DRAFT_CAPACITY; i++) {
+        old.drafts[i][MSG_TEXT_LEN] = 0;
+        if (memcmp(drafts[i], old.drafts[i], sizeof(drafts[i]))) {
+            memcpy(drafts[i], old.drafts[i], sizeof(drafts[i]));
+            append(i, REC_DRAFT, 0u, drafts[i], sizeof(drafts[i]));
+        }
+    }
+}
+// Preserve the old Messenger identity/settings on the first 5.0.0 boot, but
+// deliberately do not migrate drafts: a fresh vault gets the new defaults.
+static void load_legacy_config(void)
+{
+    LegacyConfig old;
     PY25Q16_ReadBuffer(LEGACY_CFG, &old, sizeof(old));
     if (old.magic != 0x47u) return;
-    cfg.msg_rx = old.msg_rx; cfg.msg_ack = old.msg_ack; cfg.msg_beep = old.msg_beep; cfg.msg_led = old.msg_led;
+    cfg.msg_rx = old.msg_rx; cfg.msg_ack = old.msg_ack;
+    cfg.msg_beep = old.msg_beep; cfg.msg_led = old.msg_led;
     cfg.rng_rsp = old.rng_rsp <= 1u ? old.rng_rsp : 1u;
     cfg.next_msg_id = old.next_msg_id ? old.next_msg_id : 1u;
     cfg.call_tone = old.call_tone <= 4u ? old.call_tone : 0u;
     cfg.call_vol = old.call_vol <= 1u ? old.call_vol : 1u;
     memcpy(cfg.callsign, old.callsign, sizeof(cfg.callsign));
-    for (uint8_t i = 0; i < MSG_DRAFT_CAPACITY; i++) memcpy(drafts[i], old.drafts[i], MSG_TEXT_LEN + 1u);
 }
 static void erase_bank(uint32_t base)
 {
@@ -137,7 +226,34 @@ static void erase_bank(uint32_t base)
 static bool valid_bank(uint32_t base, BankHeader *h)
 {
     PY25Q16_ReadBuffer(base, h, sizeof(*h));
-    return h->magic == BANK_MAGIC && h->generation_inv == ~h->generation;
+    if (h->magic != BANK_MAGIC || h->generation_inv != ~h->generation)
+        return false;
+    /* Accept the r10 header so an update never destroys existing messages.
+     * Every newly created/compacted bank uses the stronger v2 metadata. */
+    return h->reserved == 0xFFFFFFFFu || h->reserved == bank_meta(h->generation);
+}
+static bool bank_is_blank(uint32_t base)
+{
+    uint32_t words[8];
+    for (uint32_t off = 0; off < BANK_SIZE; off += sizeof(words)) {
+        PY25Q16_ReadBuffer(base + off, words, sizeof(words));
+        for (uint8_t i = 0; i < ARRAY_SIZE(words); i++)
+            if (words[i] != 0xFFFFFFFFu) return false;
+    }
+    return true;
+}
+static bool bank_is_ours_or_blank(uint32_t base)
+{
+    BankHeader h;
+    PY25Q16_ReadBuffer(base, &h, sizeof(h));
+    if (h.magic == BANK_MAGIC)
+        return true;
+    /* Interrupted creation/compaction: the commit marker is still erased but
+     * the complemented generation and v2 metadata identify our bank. */
+    if (h.magic == 0xFFFFFFFFu && h.generation_inv == ~h.generation &&
+        h.reserved == bank_meta(h.generation))
+        return true;
+    return bank_is_blank(base);
 }
 static bool read_record(uint32_t address, RecordHeader *h, void *payload, uint8_t max)
 {
@@ -189,13 +305,14 @@ static uint32_t write_record(uint32_t address, uint32_t object, uint8_t kind,
 static void compact(void)
 {
     const uint32_t target = bank_base == BANK_A ? BANK_B : BANK_A;
-    BankHeader bh = {0xFFFFFFFFu, bank_gen + 1u, ~(bank_gen + 1u), 0xFFFFFFFFu};
+    const uint32_t generation = bank_gen + 1u;
+    BankHeader bh = {0xFFFFFFFFu, generation, ~generation, bank_meta(generation)};
     erase_bank(target); PY25Q16_WriteBuffer(target, &bh, sizeof(bh), false);
     uint32_t address = target + sizeof(bh); RecordHeader h; MSG_OutboxMessage_t payload;
     write_record(address, 0u, REC_CONFIG, 0u, &cfg, sizeof(cfg)); address += rec_size(sizeof(cfg));
     for (uint8_t i = 0; i < MSG_DRAFT_CAPACITY; i++) {
-        write_record(address, i, REC_DRAFT, 0u, drafts[i], MSG_TEXT_LEN + 1u);
-        address += rec_size(MSG_TEXT_LEN + 1u);
+        write_record(address, i, REC_DRAFT, 0u, drafts[i], sizeof(drafts[i]));
+        address += rec_size(sizeof(drafts[i]));
     }
     for (int i = (int)inbox_count - 1; i >= 0; i--)
         if (read_record(inbox[i].address, &h, &payload, sizeof(payload))) {
@@ -230,7 +347,7 @@ static bool valid_kind_length(const RecordHeader *h)
 static void scan(void)
 {
     uint32_t address = bank_base + sizeof(BankHeader), end = bank_base + BANK_SIZE;
-    inbox_count = outbox_count = draft_mask = 0u; config_seen = false; next_object = next_seq = 1u;
+    inbox_count = outbox_count = 0u; config_seen = false; next_object = next_seq = 1u;
     while (address + sizeof(RecordHeader) <= end) {
         RecordHeader h; MSG_OutboxMessage_t payload;
         PY25Q16_ReadBuffer(address, &h, sizeof(h));
@@ -238,55 +355,102 @@ static void scan(void)
         if (!valid_kind_length(&h) || address + rec_size(h.length) > end ||
             !read_record(address, &h, &payload, sizeof(payload))) break;
         if (h.kind == REC_CONFIG) { memcpy(&cfg, &payload, sizeof(cfg)); config_seen = true; }
-        else if (h.kind == REC_DRAFT) { memcpy(drafts[h.object_id], &payload, MSG_TEXT_LEN + 1u); draft_mask |= (uint8_t)(1u << h.object_id); }
+        else if (h.kind == REC_DRAFT) memcpy(drafts[h.object_id], &payload, sizeof(drafts[0]));
         else { index_rec(&h, address); if (h.object_id >= next_object) next_object = h.object_id + 1u; }
         if ((uint16_t)(h.sequence + 1u) > next_seq) next_seq = h.sequence + 1u;
         address += rec_size(h.length);
     }
     write_addr = address;
 }
-static void load_bank(void)
+// Returns true only when the external-flash vault did not exist yet.  The
+// bank header is the persistent "defaults already installed" marker: an
+// existing vault with empty drafts must stay empty across firmware updates.
+static bool load_bank(void)
 {
     BankHeader a, b; const bool va = valid_bank(BANK_A, &a), vb = valid_bank(BANK_B, &b);
+    const bool created = !va && !vb;
+    if ((va && !vb && !bank_is_ours_or_blank(BANK_B)) ||
+        (vb && !va && !bank_is_ours_or_blank(BANK_A))) {
+        vault_conflict = true;
+        return false;
+    }
     if (!va && !vb) {
-        erase_bank(BANK_A); BankHeader h = {0xFFFFFFFFu, 1u, ~1u, 0xFFFFFFFFu};
+        /* These ranges are reserved to GOGUFW, but another firmware may have
+         * used them. Never erase an unknown signature automatically. */
+        if (!bank_is_ours_or_blank(BANK_A) || !bank_is_ours_or_blank(BANK_B)) {
+            vault_conflict = true;
+            return false;
+        }
+        erase_bank(BANK_A); BankHeader h = {0xFFFFFFFFu, 1u, ~1u, bank_meta(1u)};
         PY25Q16_WriteBuffer(BANK_A, &h, sizeof(h), false);
-        const uint32_t magic = BANK_MAGIC; PY25Q16_WriteBuffer(BANK_A, &magic, sizeof(magic), false);
         bank_base = BANK_A; bank_gen = 1u;
     } else if (!vb || (va && newer(a.generation, b.generation))) { bank_base = BANK_A; bank_gen = a.generation; }
     else { bank_base = BANK_B; bank_gen = b.generation; }
+    memset(drafts, 0, sizeof(drafts));
     scan();
+    return created;
 }
 static void save_cfg(void)
 {
-    from_runtime(); append(0u, REC_CONFIG, 0u, &cfg, sizeof(cfg));
+    from_runtime(); append(0u, REC_CONFIG, 0u, &cfg, sizeof(cfg)); mirror_legacy();
 }
 
 void MSG_STORE_Init(void)
 {
     if (initialized) return;
-    load_legacy(); load_bank(); to_runtime(); initialized = true;
+    /* A fresh vault needs sector erases. During a combined UV Studio install
+     * the new firmware runs before its matching asset pack has been written;
+     * no background external-flash mutation is allowed in that window. The
+     * asset pack becomes valid on the next boot after the upload completes. */
+    if (!FW_ASSETS_IsValid()) return;
+    defaults();
+    const bool new_vault = load_bank();
+    if (vault_conflict) return;
+    if (new_vault)
+        load_legacy_config();
+    else
+        import_managed_legacy();
+    to_runtime(); initialized = true;
     if (!config_seen) save_cfg();
-    for (uint8_t i = 0; i < MSG_DRAFT_CAPACITY; i++)
-        if (!(draft_mask & (1u << i))) append(i, REC_DRAFT, 0u, drafts[i], MSG_TEXT_LEN + 1u);
+    if (new_vault) {
+        for (uint8_t i = 0; i < MSG_DRAFT_CAPACITY; i++) {
+            FW_ASSETS_Read(default_drafts[i], drafts[i], sizeof(default_drafts[0]));
+            append(i, REC_DRAFT, 0u, drafts[i], sizeof(drafts[i]));
+        }
+        const uint32_t magic = BANK_MAGIC;
+        PY25Q16_WriteBuffer(bank_base, &magic, sizeof(magic), false);
+    }
+    mirror_legacy();
+    /* The RF retry timer is volatile. An interrupted transmission must not
+     * occupy a pending slot forever after a cold boot. */
+    MSG_OutboxMessage_t message;
+    for (uint8_t i = 0; i < outbox_count; i++)
+        if (MSG_STORE_GetOutbox(i, &message) && message.status == MSG_STATUS_PENDING)
+            MSG_STORE_SetOutboxStatusById(message.id, MSG_STATUS_FAILED);
 }
-void MSG_STORE_SaveConfig(void) { MSG_STORE_Init(); save_cfg(); }
+bool MSG_STORE_IsInitialized(void) { return initialized; }
+void MSG_STORE_SaveConfig(void) { MSG_STORE_Init(); if (initialized) save_cfg(); }
 uint16_t MSG_STORE_NextMsgId(void)
 {
-    MSG_STORE_Init(); uint16_t id = gMessengerConfig.next_msg_id++;
+    MSG_STORE_Init(); if (!initialized) return 0u;
+    uint16_t id = gMessengerConfig.next_msg_id++;
     if (!id) id = gMessengerConfig.next_msg_id++;
     if (!gMessengerConfig.next_msg_id) gMessengerConfig.next_msg_id = 1u;
-    save_cfg(); return id;
+    cfg.next_msg_id = gMessengerConfig.next_msg_id;
+    append(0u, REC_CONFIG, 0u, &cfg, sizeof(cfg));
+    return id;
 }
 bool MSG_STORE_GetInbox(uint8_t i, MSG_InboxMessage_t *m)
 {
     MSG_STORE_Init(); RecordHeader h;
+    if (!initialized) return false;
     if (!m || i >= inbox_count || !read_record(inbox[i].address, &h, m, sizeof(*m))) return false;
     m->age_seconds = inbox[i].age; return true;
 }
 bool MSG_STORE_GetOutbox(uint8_t i, MSG_OutboxMessage_t *m)
 {
     MSG_STORE_Init(); RecordHeader h;
+    if (!initialized) return false;
     if (!m || i >= outbox_count || !read_record(outbox[i].address, &h, m, sizeof(*m))) return false;
     m->age_seconds = outbox[i].age; return true;
 }
@@ -298,22 +462,44 @@ bool MSG_STORE_IsDuplicateInbox(const char *from, uint16_t id)
         if (MSG_STORE_GetInbox(i, &m) && m.id == id && !strncmp(m.from, f, MSG_CALLSIGN_LEN)) return true;
     return false;
 }
-void MSG_STORE_AddInboxMessage(const char *text, const char *from, const char *to, uint16_t id, uint8_t ti, uint8_t tr, bool unread)
+bool MSG_STORE_AddInboxMessage(const char *text, const char *from, const char *to, uint16_t id, uint8_t ti, uint8_t tr, bool unread)
 {
-    (void)to; (void)ti; (void)tr; MSG_STORE_Init(); if (MSG_STORE_IsDuplicateInbox(from, id)) return;
+    (void)to; (void)ti; (void)tr; MSG_STORE_Init();
+    if (!initialized) return false;
+    if (inbox_count == MSG_INBOX_CAPACITY) {
+        MSG_InboxMessage_t old; int victim = -1;
+        for (int i = (int)inbox_count - 1; i >= 0; i--)
+            if (MSG_STORE_GetInbox((uint8_t)i, &old) && !old.unread) { victim = i; break; }
+        /* Never silently evict an unread message. */
+        if (victim < 0) return false;
+        MSG_STORE_DeleteInbox((uint8_t)victim);
+    }
     MSG_InboxMessage_t m; memset(&m, 0, sizeof(m)); m.used = true; m.unread = unread; m.id = id;
     strncpy(m.from, from && from[0] ? from : "UVK1", MSG_CALLSIGN_LEN); strncpy(m.text, text ? text : "TEST", MSG_TEXT_LEN);
     const uint32_t object = next_object++, address = append(object, REC_INBOX, 0u, &m, sizeof(m));
     RecordHeader h = {REC_MAGIC, object, 0u, REC_INBOX, 0u, sizeof(m), 0u, 0u}; index_rec(&h, address);
     gUpdateStatus = gUpdateDisplay = true; if (unread && gMessengerConfig.msg_beep) gBeepToPlay = BEEP_MESSAGE_ALERT_FORCE;
+    return true;
 }
-void MSG_STORE_AddOutboxMessage(const char *text, const char *from, const char *to, uint16_t id, uint8_t ti, uint8_t tr)
+bool MSG_STORE_AddOutboxMessage(const char *text, const char *from, const char *to, uint16_t id, uint8_t ti, uint8_t tr)
 {
-    (void)from; (void)ti; (void)tr; MSG_STORE_Init(); MSG_OutboxMessage_t m; memset(&m, 0, sizeof(m));
+    (void)from; (void)ti; (void)tr; MSG_STORE_Init();
+    if (!initialized || !id) return false;
+    if (outbox_count == MSG_OUTBOX_CAPACITY) {
+        MSG_OutboxMessage_t old; int victim = -1;
+        for (int i = (int)outbox_count - 1; i >= 0; i--)
+            if (MSG_STORE_GetOutbox((uint8_t)i, &old) && old.status != MSG_STATUS_PENDING) { victim = i; break; }
+        /* A message still awaiting ACK is durable state, not an eviction
+         * candidate. */
+        if (victim < 0) return false;
+        MSG_STORE_DeleteOutbox((uint8_t)victim);
+    }
+    MSG_OutboxMessage_t m; memset(&m, 0, sizeof(m));
     m.used = true; m.status = MSG_STATUS_PENDING; m.id = id;
     strncpy(m.to, to && to[0] ? to : "ALL", MSG_CALLSIGN_LEN); strncpy(m.text, text ? text : "TEST", MSG_TEXT_LEN);
     const uint32_t object = next_object++, address = append(object, REC_OUTBOX, 0u, &m, sizeof(m));
     RecordHeader h = {REC_MAGIC, object, 0u, REC_OUTBOX, 0u, sizeof(m), 0u, 0u}; index_rec(&h, address);
+    return true;
 }
 void MSG_STORE_SetOutboxStatusById(uint16_t id, uint8_t status)
 {
@@ -334,15 +520,6 @@ void MSG_STORE_AddOutboxAckSourceById(uint16_t id, const char *from)
         outbox[i].address = append(h.object_id, REC_OUTBOX, 0u, &m, sizeof(m)); gUpdateDisplay = true; return;
     }
 }
-void MSG_STORE_AddInboxDemo(const char *t) { MSG_STORE_AddInboxMessage(t, "DEMO", "ALL", MSG_STORE_NextMsgId(), 1u, 1u, true); }
-void MSG_STORE_AddOutboxDemo(const char *t) { MSG_STORE_AddOutboxMessage(t, gMessengerConfig.callsign, "ALL", MSG_STORE_NextMsgId(), 1u, 1u); }
-bool MSG_STORE_InjectNativePacket(const char *text)
-{
-    uint8_t frame[MSG_PKT_WIRE_LEN]; MSG_Packet_t p;
-    if (!MSG_PACKET_BuildText(frame, sizeof(frame), MSG_STORE_NextMsgId(), "NODE2", text ? text : "NATIVE TEST", 1u)) return false;
-    if (!MSG_PACKET_Parse(frame, sizeof(frame), &p) || p.type != MSG_PKT_TYPE_TEXT) return false;
-    MSG_STORE_AddInboxMessage(p.payload, p.from, p.to, p.id, p.ttl_init, p.ttl_remain, true); return true;
-}
 void MSG_STORE_DeleteInbox(uint8_t i)
 {
     RecordHeader h; if (i >= inbox_count) return; PY25Q16_ReadBuffer(inbox[i].address, &h, sizeof(h));
@@ -359,21 +536,23 @@ void MSG_STORE_MarkInboxRead(uint8_t i)
     PY25Q16_ReadBuffer(inbox[i].address, &h, sizeof(h)); m.unread = false;
     inbox[i].address = append(h.object_id, REC_INBOX, 0u, &m, sizeof(m)); gUpdateStatus = gUpdateDisplay = true;
 }
-uint8_t MSG_STORE_CountInbox(void) { MSG_STORE_Init(); return inbox_count; }
-uint8_t MSG_STORE_CountOutbox(void) { MSG_STORE_Init(); return outbox_count; }
+uint8_t MSG_STORE_CountInbox(void) { MSG_STORE_Init(); return initialized ? inbox_count : 0u; }
+uint8_t MSG_STORE_CountOutbox(void) { MSG_STORE_Init(); return initialized ? outbox_count : 0u; }
 uint8_t MSG_STORE_CountDrafts(void) { return MSG_DRAFT_CAPACITY; }
 void MSG_STORE_GetDraft(uint8_t i, char *out)
 {
     MSG_STORE_Init(); if (!out) return; memset(out, 0, MSG_TEXT_LEN + 1u);
-    if (i < MSG_DRAFT_CAPACITY)
-        memcpy(out, drafts[i], MSG_TEXT_LEN + 1u);
+    if (!initialized) return;
+    if (i < MSG_DRAFT_CAPACITY) memcpy(out, drafts[i], MSG_TEXT_LEN + 1u);
     out[MSG_TEXT_LEN] = 0;
 }
 void MSG_STORE_SetDraft(uint8_t i, const char *text)
 {
-    MSG_STORE_Init(); if (i >= MSG_DRAFT_CAPACITY) return; memset(drafts[i], 0, MSG_TEXT_LEN + 1u);
+    MSG_STORE_Init(); if (!initialized || i >= MSG_DRAFT_CAPACITY) return;
+    memset(drafts[i], 0, sizeof(drafts[i]));
     if (text) strncpy(drafts[i], text, MSG_TEXT_LEN);
-    append(i, REC_DRAFT, 0u, drafts[i], MSG_TEXT_LEN + 1u); gUpdateDisplay = true;
+    append(i, REC_DRAFT, 0u, drafts[i], sizeof(drafts[i])); gUpdateDisplay = true;
+    mirror_legacy();
 }
 bool MSG_STORE_HasUnread(void)
 {
@@ -386,9 +565,13 @@ void MSG_STORE_AgeOneSecond(void)
 }
 void MSG_STORE_GetCallTx(uint8_t *tone, uint8_t *volume)
 {
-    MSG_STORE_Init(); if (tone) *tone = cfg.call_tone; if (volume) *volume = cfg.call_vol;
+    MSG_STORE_Init();
+    if (!initialized) return;
+    if (tone) *tone = cfg.call_tone;
+    if (volume) *volume = cfg.call_vol;
 }
 void MSG_STORE_SetCallTx(uint8_t tone, uint8_t volume)
 {
-    MSG_STORE_Init(); cfg.call_tone = tone <= 4u ? tone : 0u; cfg.call_vol = volume <= 1u ? volume : 1u; save_cfg();
+    MSG_STORE_Init(); if (!initialized) return;
+    cfg.call_tone = tone <= 4u ? tone : 0u; cfg.call_vol = volume <= 1u ? volume : 1u; save_cfg();
 }

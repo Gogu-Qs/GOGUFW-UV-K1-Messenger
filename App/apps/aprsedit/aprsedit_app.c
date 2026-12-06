@@ -19,6 +19,7 @@
 #define PATH_WIDE2    2u     /* "WIDE1-1,WIDE2-1": its second hop on a second line */
 #define PATH_MAX      3u     /* "ARISS", the ISS digipeater alias */
 #define LAT_DIGITS    6u
+#define FREQ_DIGITS   6u     /* kHz: 144800 is displayed as 144.800 MHz */
 #define INDEX_SEP_X   48u
 #define PANE_X        50u
 #define PANE_W        (128u - PANE_X)
@@ -32,7 +33,7 @@
 enum { SCREEN_INDEX = 0, SCREEN_EDIT, SCREEN_PRESET };
 enum {
     ITEM_CALL = 0, ITEM_SSID, ITEM_LAT, ITEM_LON,
-    ITEM_PATH, ITEM_SYMBOL, ITEM_COMMENT, MENU_COUNT
+    ITEM_PATH, ITEM_SYMBOL, ITEM_COMMENT, ITEM_FREQ, ITEM_POWER, MENU_COUNT
 };
 
 _Static_assert(PANE_X + EDIT_CHARS * 7u <= 128u, "comment editor row must fit the pane");
@@ -77,6 +78,39 @@ __attribute__((noinline))
 static char *put_u8(char *out, uint8_t value)
 {
     return g.A->append_i32(out, value);
+}
+
+static uint32_t get_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 |
+           (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static void put_u32(uint8_t *p, uint32_t value)
+{
+    p[0] = (uint8_t)value; p[1] = (uint8_t)(value >> 8);
+    p[2] = (uint8_t)(value >> 16); p[3] = (uint8_t)(value >> 24);
+}
+
+static void freq_digits(uint8_t *digits)
+{
+    static const uint32_t place[FREQ_DIGITS] = {
+        100000u, 10000u, 1000u, 100u, 10u, 1u
+    };
+    uint32_t value = get_u32(g.profile + APRS_PROFILE_FREQ_KHZ);
+    for (uint8_t i = 0u; i < FREQ_DIGITS; i++) {
+        uint8_t digit = 0u;
+        while (value >= place[i]) { value -= place[i]; digit++; }
+        digits[i] = digit;
+    }
+}
+
+static void set_freq_digit(uint8_t index, uint8_t digit)
+{
+    uint8_t digits[FREQ_DIGITS]; uint32_t value = 0u;
+    freq_digits(digits); digits[index] = digit;
+    for (uint8_t i = 0u; i < FREQ_DIGITS; i++) value = value * 10u + digits[i];
+    put_u32(g.profile + APRS_PROFILE_FREQ_KHZ, value);
 }
 
 /* "3/7" */
@@ -235,6 +269,20 @@ static void draw_comment(bool edit)
     draw_ratio(g.len, COMMENT_LIMIT, RATIO_LEFT_X);   /* level with the mode capsule */
 }
 
+static void draw_freq(bool edit)
+{
+    uint8_t digits[FREQ_DIGITS]; char row[8]; uint8_t out = 0u;
+    freq_digits(digits);
+    for (uint8_t i = 0u; i < FREQ_DIGITS; i++) {
+        if (i == 3u) row[out++] = '.';
+        row[out++] = (char)('0' + digits[i]);
+    }
+    row[out] = '\0';
+    const uint8_t cursor = !edit ? NO_CURSOR :
+                           (uint8_t)(g.cursor + (g.cursor >= 3u));
+    draw_row(row, out, cursor);
+}
+
 /* The selected field in the right pane: the index shows it as stored, the
  * editor adds its cursor and hints. */
 static void draw_field(const char *assets)
@@ -258,6 +306,11 @@ static void draw_field(const char *assets)
         draw_path(assets, (uint8_t)(p[APRS_PROFILE_ROUTE] >> 4), edit);
     } else if (g.item == ITEM_COMMENT) {
         draw_comment(edit);
+    } else if (g.item == ITEM_FREQ) {
+        draw_freq(edit);
+    } else if (g.item == ITEM_POWER) {
+        pane(assets + T_POWER_NAMES +
+             p[APRS_PROFILE_POWER] * T_POWER_NAMES_STRIDE, 2u, edit);
     } else {
         uint8_t line = 2u;
         if (g.item == ITEM_SSID) out = put_u8(out, (uint8_t)(p[APRS_PROFILE_ROUTE] & 15u));
@@ -339,6 +392,9 @@ static void edit_number(uint8_t key, bool long_press)
     if (digit) {
         commit_pending(); if (insert_char((char)('0' + key))) sync_custom(); return;
     }
+    if (key == APP_KEY_0) {
+        commit_pending(); if (insert_char(' ')) sync_custom(); return;
+    }
     char chars[KEYMAP_STRIDE];   /* NUL-padded: every entry is shorter than its stride */
     g.A->asset_read((uint16_t)(KEYMAP + key * KEYMAP_STRIDE), chars, KEYMAP_STRIDE);
     if (g.pending && g.pending_key == key) {
@@ -377,7 +433,10 @@ static void open_editor(void)
 static void commit_editor(void)
 {
     commit_pending();
-    g.bad = (g.item == ITEM_LAT || g.item == ITEM_LON) && !position_ok();
+    const uint32_t freq = get_u32(g.profile + APRS_PROFILE_FREQ_KHZ);
+    g.bad = ((g.item == ITEM_LAT || g.item == ITEM_LON) && !position_ok()) ||
+            (g.item == ITEM_FREQ &&
+             (freq < APRS_FREQ_KHZ_MIN || freq > APRS_FREQ_KHZ_MAX));
     if (g.bad) return;
     if (is_text())
         g.profile[g.item == ITEM_CALL ? APRS_PROFILE_CALL_LEN : APRS_PROFILE_COMMENT_LEN] = g.len;
@@ -443,6 +502,13 @@ static void value_key(uint8_t key)
     } else if (g.item == ITEM_SYMBOL) {
         p[APRS_PROFILE_SYMBOL] = number ? (uint8_t)(key * SYM_JUMP)
                                         : step(p[APRS_PROFILE_SYMBOL], d, SYM_COUNT);
+    } else if (g.item == ITEM_FREQ) {
+        if (number) { set_freq_digit(g.cursor, key); g.bad = false; d = 1; }
+        g.cursor = step(g.cursor, d, FREQ_DIGITS);
+    } else if (g.item == ITEM_POWER) {
+        p[APRS_PROFILE_POWER] = number && key < APP_APRS_POWER_COUNT
+                              ? key : step(p[APRS_PROFILE_POWER], d,
+                                           APP_APRS_POWER_COUNT);
     } else {
         const bool lat = g.item == ITEM_LAT;
         const uint8_t first = lat ? 0u : LAT_DIGITS;
@@ -497,7 +563,10 @@ void app_main(const app_api_t *api)
                 block[APRS_PROFILE_CALL_LEN] > APRS_CALL_MAX ||
                 (block[APRS_PROFILE_ROUTE] >> 4) > PATH_MAX ||
                 block[APRS_PROFILE_SYMBOL] >= SYM_COUNT ||
-                block[APRS_PROFILE_HEMI] > 3u || !position_ok();
+                block[APRS_PROFILE_HEMI] > 3u || !position_ok() ||
+                get_u32(block + APRS_PROFILE_FREQ_KHZ) < APRS_FREQ_KHZ_MIN ||
+                get_u32(block + APRS_PROFILE_FREQ_KHZ) > APRS_FREQ_KHZ_MAX ||
+                block[APRS_PROFILE_POWER] >= APP_APRS_POWER_COUNT;
     for (uint8_t i = 0u; !g.missing && i < block[APRS_PROFILE_CALL_LEN]; i++) {
         const uint8_t c = block[APRS_PROFILE_CALL + i];
         if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) g.missing = true;

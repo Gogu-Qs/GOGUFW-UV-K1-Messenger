@@ -165,7 +165,22 @@ enum
     MENU_MLONG,
     MENU_BATTYP,
 #if defined(ENABLE_FEAT_F4HWN) && defined(ENABLE_FEAT_F4HWN_LOGO_SAV)
-    MENU_SET_SAV
+    MENU_SET_SAV,
+#endif
+#ifdef ENABLE_GOGUFW_CALLTX
+    MENU_CALL_TONE,
+    MENU_CALL_VOL,
+#endif
+#ifdef ENABLE_MESSENGER
+    MENU_MSG_RX,
+    MENU_MSG_CSG,
+    MENU_MSG_ACK,
+    MENU_MSG_BEEP,
+    MENU_MSG_LED,
+    MENU_RNG_RSP,
+#endif
+#if defined(ENABLE_FEAT_F4HWN) && defined(ENABLE_GOGUFW_SCRAMBLER)
+    MENU_SCR,
 #endif
 };
 
@@ -181,6 +196,9 @@ enum {
     CAT_AUDIO,
     CAT_RADIO,
     CAT_DTMF,
+#ifdef ENABLE_MESSENGER
+    CAT_MESSENGER,
+#endif
     CAT_SERVICE,   // menu cache : n'apparait que si gF_LOCK
     CAT_ALL,       // liste plate complete, ordre et numeros d'origine
     CAT_COUNT
@@ -267,7 +285,7 @@ extern const char            gSubMenu_BAT_TXT[3][8];
 extern const char            gSubMenu_BATTYP[5][11];
 extern const char            gSubMenu_SET_NAV[2][17];
 
-#ifndef ENABLE_FEAT_F4HWN
+#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
     extern const char        gSubMenu_SCRAMBLER[11][7];
 #endif
 

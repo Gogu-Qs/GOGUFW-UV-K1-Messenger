@@ -51,6 +51,7 @@ SHORTCUTS = {
     "beacon": cdefine("app_overlay.h", "APP_SHORTCUT_BEACON"),
     "beam": cdefine("app_overlay.h", "APP_SHORTCUT_BEAM"),
     "tonecall": cdefine("app_overlay.h", "APP_SHORTCUT_TONECALL"),
+    "search": cdefine("app_overlay.h", "APP_SHORTCUT_SEARCH"),
 }
 CAPABILITIES = {
     "fm": cdefine("app_overlay.h", "APP_CAP_FM"),
@@ -58,6 +59,8 @@ CAPABILITIES = {
     "sysinfo": cdefine("app_overlay.h", "APP_CAP_SYSINFO"),
     "cfgproxy": cdefine("app_overlay.h", "APP_CAP_CFG_PROXY"),
     "serial": cdefine("app_overlay.h", "APP_CAP_SERIAL"),
+    "gogu-text": cdefine("app_overlay.h", "APP_CAP_GOGU_TEXT"),
+    "gogu": cdefine("app_overlay.h", "APP_CAP_GOGU_EXT"),
 }
 
 def field(s: str, n: int) -> bytes:

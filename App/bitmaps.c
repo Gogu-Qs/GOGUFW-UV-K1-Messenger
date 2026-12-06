@@ -5,19 +5,11 @@
 // all these images are on their right sides
 // turn your monitor 90-deg anti-clockwise to see the images
 
-#ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
-const uint8_t gFontConfigBank[2][6] FW_ASSET =
-{   // "C" and "M"; numbered banks use the regular small font
-    {0x00, 0x3e, 0x41, 0x41, 0x41, 0x22},
-    {0x00, 0x7f, 0x02, 0x1c, 0x02, 0x7f},
-};
-#else
-const uint8_t gFontPowerSave[2][6] FW_ASSET =
+/* 9x7 "Zz" Power Save mark from the previous GOGUFW status bar. */
+const uint8_t gFontPowerSave[9] FW_ASSET =
 {
-    {0x00, 0x7f, 0x9, 0x9, 0x9, 0x6},
-    {0x00, 0x26, 0x49, 0x49, 0x49, 0x32},
+    0x48, 0x68, 0x58, 0x48, 0x00, 0x09, 0x0D, 0x0B, 0x09,
 };
-#endif
 
 const uint8_t gFontPttOnePush[2][6] FW_ASSET =
 {

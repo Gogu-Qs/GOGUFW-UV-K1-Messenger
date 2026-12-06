@@ -134,12 +134,14 @@ def main():
     profile = blob[D["F_PROFILE"]:D["F_PROFILE"] + D["F_PROFILE_LEN"]]
     route = profile[5]
     default_ssid, default_path, default_sym = route & 15, route >> 4, profile[6]
-    good = (D["F_PROFILE"] == 0 and D["F_PROFILE_LEN"] == 117 and
+    good = (D["F_PROFILE"] == 0 and D["F_PROFILE_LEN"] == 122 and
             int.from_bytes(profile[:4], "little") == 0x37435041 and
             profile[4] == len("Portable, UV-K5/K1 F4HWN firmware (github.com/armel)") and
             list(profile[8:21]) == [4,8,5,0,9,0,0,0,2,1,6,2,5] and
             profile[21:21 + profile[4]].decode() == "Portable, UV-K5/K1 F4HWN firmware (github.com/armel)" and
-            profile[110:117] == b"\x00      ")
+            profile[110:117] == b"\x00      " and
+            int.from_bytes(profile[117:121], "little") == 144800 and
+            profile[121] == 6)
     ok &= good
     print("mutable APRS profile:", good, "(%d/%d comment chars)" % (profile[4], D["COMMENT_MAX"]))
     f = build_c(blob, D)

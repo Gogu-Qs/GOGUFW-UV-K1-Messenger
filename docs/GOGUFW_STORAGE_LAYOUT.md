@@ -38,8 +38,8 @@ full-chip restore. The guarantees here are instead:
 
 1. F4HWN v7.0.0 normal app, firmware-slot and firmware-asset operations do not
    touch the GOGUFW partitions.
-2. GOGUFW recognizes its partitions by magic, format version, declared size,
-   partition UUID and header CRC before writing them.
+2. GOGUFW recognizes its message banks by magic, format version, declared
+   sector count, complemented generation and header CRC before writing them.
 3. GOGUFW refuses a non-erased partition with an unknown signature.
 4. UV Studio/GOGUFW loader shows the private ranges and preserves them during
    normal update operations.
@@ -78,9 +78,9 @@ place. Logical changes append events:
 
 ### Sector layout
 
-- Sector 0: superblock A.
-- Sector 1: superblock B.
-- Sectors 2..15: journal ring and garbage-collection workspace.
+- `0x1B2000..0x1B3FFF`: journal bank A (8 KiB).
+- `0x1B4000..0x1B5FFF`: journal bank B (8 KiB).
+- `0x1B6000..0x1C1FFF`: reserved expansion/wear-leveling space.
 
 The newest valid superblock is selected by generation. A superblock is valid
 only when its magic, format version, partition size, generation complement and
@@ -95,9 +95,9 @@ commits the destination, and only then erases obsolete sectors.
 The GOGUFW 5.0.0 default retention limits are deliberately higher than the
 legacy RAM-only implementation:
 
-- 128 inbox messages;
-- 64 outbox messages including status and up to three ACK sources;
-- 16 drafts;
+- 32 inbox messages;
+- 16 outbox messages including status and up to three ACK sources;
+- 8 drafts;
 - duplicate detection keys (`from` + message ID);
 - unread and deleted state.
 
@@ -114,9 +114,9 @@ state. Message text and ACK details are fetched from external flash only for the
 currently displayed/listed page. A small page cache may be used, but the vault
 remains the source of truth.
 
-The 64 KiB allocation intentionally provides much more journal space than the
-retained live records require so repeated ACK, read/unread and draft updates are
-wear-levelled instead of repeatedly rewriting one sector.
+The two 8 KiB banks hold the configured live set with update workspace.
+Compaction copies it to the inactive erased bank and commits its generation
+before it becomes active. The remaining partition is kept for a later format.
 
 `age_seconds` is not a durable timestamp: the radio has no reliable real-time
 clock while powered off. Ordering and message sequence are durable; displayed
@@ -132,10 +132,11 @@ records exist only in RAM.
 On first GOGUFW 5.0.0 boot:
 
 1. If no valid Message Vault exists, initialize it atomically.
-2. Import the eight legacy drafts for the active configuration/callsign.
-3. Preserve the legacy Messenger settings for CHIRP compatibility until the
-   new driver and migration are released.
-4. Mark the import in the vault so drafts are not duplicated on later boots.
+2. Seed eight English default drafts; legacy drafts are deliberately not
+   imported.
+3. Import the legacy Messenger identity/settings only.
+4. Treat the valid vault bank header as the one-time initialization marker, so
+   saved or deliberately cleared drafts are never reset by a firmware update.
 5. Never erase the legacy sector automatically; removal is a later explicit
    migration step.
 

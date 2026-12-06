@@ -18,9 +18,10 @@
 #include "driver/gpio.h"
 #include "driver/i2c.h"
 #include "driver/system.h"
+#include "fw_assets.h"
 #include "misc.h"
 
-static const uint16_t BK1080_RegisterTable[] =
+static const uint16_t BK1080_RegisterTable[] FW_ASSET =
 {
     0x0008, 0x1080, 0x0201, 0x0000, 0x40C0, 0x0A1F, 0x002E, 0x02FF,
     0x5B11, 0x0000, 0x411E, 0x0000, 0xCE00, 0x0000, 0x0000, 0x1000,
@@ -47,8 +48,10 @@ void BK1080_Init(uint16_t freq, uint8_t band/*, uint8_t space*/)
         // GPIO_ClearBit(&GPIOB->DATA, GPIOB_PIN_BK1080);
 
         if (!gIsInitBK1080) {
-            for (i = 0; i < ARRAY_SIZE(BK1080_RegisterTable); i++)
-                BK1080_WriteRegister(i, BK1080_RegisterTable[i]);
+            uint16_t registers[ARRAY_SIZE(BK1080_RegisterTable)];
+            FW_ASSETS_COPY(registers, BK1080_RegisterTable);
+            for (i = 0; i < ARRAY_SIZE(registers); i++)
+                BK1080_WriteRegister(i, registers[i]);
 
             SYSTEM_DelayMs(250);
 

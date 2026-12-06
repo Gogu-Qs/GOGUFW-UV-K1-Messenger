@@ -34,6 +34,8 @@ PATHS = ["DIRECT", "WIDE1-1", "WIDE1-1,2-1", ARISS]   # shown on the radio, per 
 LAT, LON = "4850.90N", "00216.25E"         # default position: DDMM.hhN, DDDMM.hhE
 SYMBOL = "/["                              # table, code: '[' = person
 COMMENT = "Portable, UV-K5/K1 F4HWN firmware (github.com/armel)"
+FREQ_KHZ = 144800                           # independent APRS TX frequency
+POWER = 6                                   # LOW1..LOW5, MID, HIGH
 # info field: "!" + LAT + SYMBOL[0] + LON + SYMBOL[1] + COMMENT
 
 TITLE = "APRS TX"
@@ -77,8 +79,9 @@ a = Assets("APRSTX")
 comment = COMMENT.encode("ascii")
 a.prefix("F_PROFILE", struct.pack("<IBBBB", APRS_PROFILE_MAGIC, len(comment),
          PATH << 4 | SSID, CODES.index(SYMBOL), HEMI) + bytes(POS) +
-         comment.ljust(APRS_COMMENT_MAX, b" ") + bytes([0]) + b" " * APRS_CALL_MAX)
-if APRS_PROFILE_LEN != 8 + len(POS) + APRS_COMMENT_MAX + 1 + APRS_CALL_MAX:
+         comment.ljust(APRS_COMMENT_MAX, b" ") + bytes([0]) + b" " * APRS_CALL_MAX +
+         struct.pack("<IB", FREQ_KHZ, POWER))
+if APRS_PROFILE_LEN != 8 + len(POS) + APRS_COMMENT_MAX + 1 + APRS_CALL_MAX + 5:
     raise ValueError("APRS profile layout changed")
 a.const("COMMENT_MAX", APRS_COMMENT_MAX)
 ui_size = APRS_PROFILE_LEN

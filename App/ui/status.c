@@ -18,6 +18,10 @@
 
 #include "app/app.h"
 #include "app/chFrScanner.h"
+#ifdef ENABLE_MESSENGER
+#include "app/messenger.h"
+#include "app/messenger_rf.h"
+#endif
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
 #include "app/rxtx_log.h"
 #endif
@@ -47,6 +51,17 @@
 #endif
 #include "ui/ui.h"
 #include "ui/status.h"
+
+#ifdef ENABLE_MESSENGER
+static const uint8_t BITMAP_MSG_ENVELOPE[11] FW_ASSET = {
+    0x3E, 0x43, 0x45, 0x49, 0x51, 0x51,
+    0x51, 0x49, 0x45, 0x43, 0x3E
+};
+static const uint8_t BITMAP_MSG_AUTO_LINK[10] FW_ASSET = {
+    0x30, 0x48, 0x5C, 0x52, 0x25,
+    0x1D, 0x09, 0x06, 0x00, 0x00
+};
+#endif
 
 #ifdef ENABLE_FEAT_F4HWN_RX_TX_TIMER
 #ifndef ENABLE_FEAT_F4HWN_DEBUG
@@ -138,28 +153,10 @@ void UI_DisplayStatus()
         }
         else
 #endif
-#ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_HOT_CFG
-        if (!(gScanStateDir != SCAN_OFF || SCANNER_IsScanning())) {
-            const uint8_t bank = MB_GetActiveBank();
-
-            if (bank < MB_BANK_COUNT) {
-                FW_ASSETS_COPY(line + x, gFontConfigBank[0]);
-                if (bank == 0u) {
-                    FW_ASSETS_COPY(line + x + sizeof(gFontConfigBank[0]),
-                                   gFontConfigBank[1]);
-                } else {
-                    str[0] = (char)('0' + bank);
-                    str[1] = '\0';
-                    UI_PrintStringSmallBufferNormal(str, line + x + 6u);
-                }
-            }
-        }
-#else
         // Power Save indicator
         if (gCurrentFunction == FUNCTION_POWER_SAVE) {
             FW_ASSETS_COPY(line + x, gFontPowerSave);
         }
-#endif
     }
     x += 8u;
 
@@ -266,6 +263,13 @@ void UI_DisplayStatus()
                 {
                     const uint8_t xb = gEeprom.CROSS_BAND_RX_TX != CROSS_BAND_OFF;
 
+#ifdef ENABLE_MESSENGER
+                    if (MSG_RF_RxChannelLockActive()) {
+                        src = gFontHold;
+                        sOff = 1u;
+                        sSize = sizeof(gFontHold);
+                    } else
+#endif
                     if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF) {
                         if (gDualWatchActive) {
                             const uint8_t (*font)[6] = gFontDWR;
@@ -299,24 +303,30 @@ void UI_DisplayStatus()
 #endif
 
 #ifdef ENABLE_VOX
-    // VOX indicator
+    // VOX owns this slot; otherwise Messenger Auto Heard reuses it.
     if (gEeprom.VOX_SWITCH) {
         FW_ASSETS_COPY(line + x, gFontVox);
         x1 = x + sizeof(gFontVox) + 1u;
     }
+#ifdef ENABLE_MESSENGER
+    else if (!gAirCopyBootMode && MSG_AutoCheckEnabled()) {
+        if (MSG_AutoCheckResultValid() &&
+            (MSG_AutoCheckSuccess() || MSG_AutoCheckBlink()))
+            FW_ASSETS_COPY(line + x + 1u, BITMAP_MSG_AUTO_LINK);
+        x1 = x + sizeof(BITMAP_MSG_AUTO_LINK) + 2u;
+    }
+#endif
     x += sizeof(gFontVox) + 5u;
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
-    // PTT indicator
-    if(!gAirCopyBootMode) {
-        const void *src = gSetting_set_ptt_session
-                        ? (const void *)gFontPttOnePush
-                        : (const void *)gFontPttClassic;
-
-        FW_ASSETS_Read(src, line + x, sizeof(gFontPttClassic));
-        x1 = x + sizeof(gFontPttClassic) + 1u;
+    // The old CL/OP/PTT-session slot is the unread-message notification.
+#ifdef ENABLE_MESSENGER
+    if (!gAirCopyBootMode && MSG_HasUnread()) {
+        FW_ASSETS_COPY(line + x, BITMAP_MSG_ENVELOPE);
+        x1 = x + sizeof(BITMAP_MSG_ENVELOPE);
     }
+#endif
     x += sizeof(gFontPttClassic) + 5u;
 #endif
 

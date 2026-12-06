@@ -7,8 +7,8 @@
 #define MSG_CALLSIGN_LEN       8
 #define MSG_CALLSIGN_EDIT_LEN  6
 #define MSG_TEXT_LEN           36
-#define MSG_INBOX_CAPACITY     64
-#define MSG_OUTBOX_CAPACITY    32
+#define MSG_INBOX_CAPACITY     32
+#define MSG_OUTBOX_CAPACITY    16
 #define MSG_DRAFT_CAPACITY     8
 #define MSG_ACK_SOURCE_MAX     3
 #define MSG_ACK_ID_LEN         MSG_CALLSIGN_EDIT_LEN
@@ -55,16 +55,14 @@ _Static_assert(sizeof(MSG_Config_t) == 16u, "unexpected runtime config layout");
 
 extern MSG_Config_t gMessengerConfig;
 void MSG_STORE_Init(void);
+bool MSG_STORE_IsInitialized(void);
 void MSG_STORE_SaveConfig(void);
 uint16_t MSG_STORE_NextMsgId(void);
 bool MSG_STORE_IsDuplicateInbox(const char *from, uint16_t id);
-void MSG_STORE_AddInboxMessage(const char *text, const char *from, const char *to, uint16_t id, uint8_t ttl_init, uint8_t ttl_remain, bool unread);
-void MSG_STORE_AddOutboxMessage(const char *text, const char *from, const char *to, uint16_t id, uint8_t ttl_init, uint8_t ttl_remain);
+bool MSG_STORE_AddInboxMessage(const char *text, const char *from, const char *to, uint16_t id, uint8_t ttl_init, uint8_t ttl_remain, bool unread);
+bool MSG_STORE_AddOutboxMessage(const char *text, const char *from, const char *to, uint16_t id, uint8_t ttl_init, uint8_t ttl_remain);
 void MSG_STORE_SetOutboxStatusById(uint16_t id, uint8_t status);
 void MSG_STORE_AddOutboxAckSourceById(uint16_t id, const char *from);
-void MSG_STORE_AddInboxDemo(const char *text);
-void MSG_STORE_AddOutboxDemo(const char *text);
-bool MSG_STORE_InjectNativePacket(const char *text);
 void MSG_STORE_DeleteInbox(uint8_t index);
 void MSG_STORE_DeleteOutbox(uint8_t index);
 void MSG_STORE_MarkInboxRead(uint8_t index);

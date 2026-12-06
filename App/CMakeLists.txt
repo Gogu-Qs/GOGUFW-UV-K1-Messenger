@@ -26,7 +26,6 @@ target_sources(App INTERFACE
     app/generic.c
     app/main.c
     app/menu.c
-    app/scanner.c
     app/text_input.c
     audio.c
     bitmaps.c
@@ -46,7 +45,6 @@ target_sources(App INTERFACE
     ui/inputbox.c
     ui/main.c
     ui/menu.c
-    ui/scanner.c
     ui/status.c
     ui/ui.c
     ui/welcome.c
@@ -54,6 +52,12 @@ target_sources(App INTERFACE
     main.c
     external/printf/printf.c
 )
+
+if(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+    target_sources(App INTERFACE app/scanner_overlay.c)
+else()
+    target_sources(App INTERFACE app/scanner.c ui/scanner.c)
+endif()
 
 
 macro(enable_feature feature)
@@ -95,6 +99,8 @@ if(ENABLE_AIRCOPY OR ENABLE_UART OR ENABLE_USB)
         driver/crc.c
         driver/eeprom_compat.c
     )
+    set_source_files_properties(driver/eeprom_compat.c
+        PROPERTIES COMPILE_OPTIONS "-Oz")
 endif()
 
 enable_feature(ENABLE_UART
@@ -127,6 +133,10 @@ enable_feature(ENABLE_FMRADIO
     driver/bk1080.c
     app/fm.c
 )
+if(ENABLE_FMRADIO)
+    set_source_files_properties(driver/bk1080.c
+        PROPERTIES COMPILE_OPTIONS "-Oz")
+endif()
 if(ENABLE_FMRADIO AND NOT ENABLE_FEAT_F4HWN_OVERLAY_APPS)
     target_compile_definitions(App INTERFACE ENABLE_FMRADIO_EMBEDDED)
     target_sources(App INTERFACE ui/fmradio.c)
@@ -166,10 +176,14 @@ enable_feature(ENABLE_MESSENGER
 )
 if(ENABLE_MESSENGER)
     set_source_files_properties(
-        app/messenger.c app/messenger_store.c app/messenger_packet.c
+        app/messenger.c app/messenger_packet.c
         app/messenger_ui.c app/messenger_rf.c app/text_input.c
         PROPERTIES COMPILE_OPTIONS "-Oz;-fno-inline-functions"
     )
+    # The vault store benefits from normal size-driven inlining; forcing every
+    # tiny helper out of line costs resident flash on the 128 KiB target.
+    set_source_files_properties(app/messenger_store.c
+        PROPERTIES COMPILE_OPTIONS "-Oz")
 endif()
 
 # ---- CUSTOM MODS ----
@@ -177,6 +191,10 @@ endif()
 enable_feature(ENABLE_SPECTRUM
     app/spectrum.c
 )
+if(ENABLE_SPECTRUM)
+    set_source_files_properties(app/spectrum.c
+        PROPERTIES COMPILE_OPTIONS "-Oz;-fno-inline-functions")
+endif()
 enable_feature(ENABLE_BIG_FREQ)
 enable_feature(ENABLE_SMALL_BOLD)
 enable_feature(ENABLE_CUSTOM_MENU_LAYOUT)
@@ -285,8 +303,13 @@ endif()
 enable_feature(ENABLE_FEAT_F4HWN_ACTION_PICKER)
 enable_feature(ENABLE_GOGUFW_DTMF_LIVE)
 enable_feature(ENABLE_GOGUFW_CALLTX
+    app/calltx.c
     app/calltx_store.c
 )
+if(ENABLE_GOGUFW_CALLTX)
+    set_source_files_properties(app/calltx.c app/calltx_store.c
+        PROPERTIES COMPILE_OPTIONS "-Oz;-fno-inline-functions")
+endif()
 enable_feature(ENABLE_GOGUFW_SCRAMBLER)
 
 # Size-pressure fallback only. The GOGUFW release preset keeps the complete
@@ -294,6 +317,10 @@ enable_feature(ENABLE_GOGUFW_SCRAMBLER)
 enable_feature(ENABLE_GOGUFW_RF_LOG_LITE
     app/rf_log.c
 )
+if(ENABLE_GOGUFW_RF_LOG_LITE)
+    set_source_files_properties(app/rf_log.c
+        PROPERTIES COMPILE_OPTIONS "-Oz;-fno-inline-functions")
+endif()
 
 if(ENABLE_GOGUFW_RF_LOG_LITE AND ENABLE_FEAT_F4HWN_RXTX_LOG)
     message(FATAL_ERROR "Select either F4HWN RX/TX Log or GOGUFW RF Log Lite, not both.")

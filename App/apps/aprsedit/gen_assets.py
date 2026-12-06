@@ -36,7 +36,8 @@ UI = [
     ("T_MISSING2", "UPDATE REQUIRED"),
 ]
 
-MENU = ["Call", "SSID", "Lat", "Lon", "Path", "Symbol", "Comm."]
+MENU = ["Call", "SSID", "Lat", "Lon", "Path", "Symbol", "Comm.", "Freq", "Power"]
+POWER_NAMES = ["LOW1", "LOW2", "LOW3", "LOW4", "LOW5", "MID", "HIGH"]
 PATHS = ["DIRECT", "WIDE1-1", "WIDE1-1,WIDE2-1", "ARISS"]   # APRS TX path order
 PRESETS = [
     ("PORTABLE", "Portable, UV-K5/K1 F4HWN firmware (github.com/armel)"),
@@ -56,6 +57,9 @@ for name, value in UI:
 menu_stride = 12
 a.table("T_MENU", MENU, stride=menu_stride)
 ui_size += len(MENU) * menu_stride
+power_stride = 8
+a.table("T_POWER_NAMES", POWER_NAMES, stride=power_stride)
+ui_size += len(POWER_NAMES) * power_stride
 path_stride = -(-(max(len(value) for value in PATHS) + 1) // 4) * 4
 a.table("T_PATHS", PATHS, stride=path_stride)
 ui_size += len(PATHS) * path_stride

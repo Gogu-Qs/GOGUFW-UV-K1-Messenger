@@ -34,7 +34,12 @@ enum {
     CDCSS_NEGATIVE_CODE = 2U,
 };
 
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+extern uint16_t CTCSS_Options[50];
+#else
 extern const uint16_t CTCSS_Options[50];
+#endif
+void DCS_Init(void);
 #define DCS_OPTION_COUNT 104u
 // Option must be in the range 0..DCS_OPTION_COUNT-1.
 uint16_t DCS_GetOption(uint8_t Option);

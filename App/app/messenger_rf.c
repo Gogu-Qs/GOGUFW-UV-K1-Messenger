@@ -56,10 +56,10 @@
 #define MSG_RF_RANGE_PONG_MIN_TICKS     300u   /* 0.5.18: 3000 ms; wait until 3x PING repeats are safely over */
 #define MSG_RF_RANGE_BACKOFF_TICKS      100u   /* 1000 ms if FSK busy */
 #define MSG_RF_RANGE_PING_REPEATS       2u     /* 1.0.1d: send two Range Check PING frames; first may wake UV-K1 FSK RX */
-#define MSG_RF_RANGE_PONG_REPEATS       1u     /* 1.0.1: single Range Check PONG; reduce collisions */
+#define MSG_RF_RANGE_PONG_REPEATS       1u
 #define MSG_RF_RANGE_TX_WARMUP_MS        180u   /* 1.0.1b: refresh BK4829/FSK TX path before Range PING/PONG */
 #define MSG_RF_RANGE_PING_DUP_WINDOW_TICKS 200u   /* 1.0.1c: suppress same PING only for 2 seconds */
-#define MSG_RF_ACK_REPEATS              1u     /* GGFW 1.0.1: one ACK frame; message retry still handles missed ACKs */
+#define MSG_RF_ACK_REPEATS              1u
 #define MSG_RF_ACK_QUEUE_LEN             4u     /* 1.0.1: queue ACKs so delayed ACKs do not overwrite each other */
 #define MSG_RF_REPEAT_GAP_MS            100u   /* short gap between repeated FSK frames */
 #define MSG_RF_RANGE_WAIT_PONG_TICKS    1200u  /* 12 s same-channel PONG listen lock */
@@ -308,7 +308,7 @@ static void MSG_RF_EnsureStoreInitialized(void)
 {
     if (!s_store_initialized) {
         MSG_STORE_Init();
-        s_store_initialized = true;
+        s_store_initialized = MSG_STORE_IsInitialized();
     }
 }
 
@@ -1758,6 +1758,12 @@ static void try_store_rx_packet(void)
     MSG_HeardUpdate(pkt.from, MSG_RF_CurrentRSSIdBm(), MSG_PKT_TYPE_TEXT);
 
     const bool duplicate = MSG_STORE_IsDuplicateInbox(pkt.from, pkt.id);
+    if (!duplicate &&
+        !MSG_STORE_AddInboxMessage(pkt.payload, pkt.from, pkt.to, pkt.id,
+                                   pkt.ttl_init, pkt.ttl_remain, true)) {
+        MSG_RF_FinishRxAttempt(false);
+        return;
+    }
 
     /* Stage 2 ACK: queue the ACK after a valid text frame is fully parsed.
      * Duplicate retry frames still get an ACK resend, but must not create a
@@ -1773,8 +1779,6 @@ static void try_store_rx_packet(void)
         gUpdateDisplay = true;
         return;
     }
-
-    MSG_STORE_AddInboxMessage(pkt.payload, pkt.from, pkt.to, pkt.id, pkt.ttl_init, pkt.ttl_remain, true);
 
     /* The store layer sets gBeepToPlay, but that is only consumed reliably by
      * key/UI paths. For real RF messages RF12 uses the global deferred beep
@@ -1984,15 +1988,22 @@ bool MSG_RF_SendText(const char *text)
     if (MSG_PACKET_BuildText(packet, sizeof(packet), id, gMessengerConfig.callsign, rf_text, ttl) != MSG_PKT_WIRE_LEN) {
         return false;
     }
+    if (!MSG_STORE_AddOutboxMessage(rf_text, gMessengerConfig.callsign, MSG_PKT_TO_ALL, id, ttl, ttl))
+        return false;
+    if (s_wait_ack_active) {
+        MSG_STORE_SetOutboxStatusById(s_wait_ack_id, MSG_STATUS_FAILED);
+        s_wait_ack_active = false;
+    }
 
     /* Keep the logical A/B index for Full Watch mapping.  The actual target
      * may be a promoted/manual priority VFO behind that index. */
     const uint8_t sent_vfo = selected_vfo;
     MSG_RF_SendInitialWakeFrame(id);
 
-    if (!MSG_RF_SendPacketFrameRepeatedOnVfo(packet, true, true, sent_vfo, 1u)) return false;
-
-    MSG_STORE_AddOutboxMessage(rf_text, gMessengerConfig.callsign, MSG_PKT_TO_ALL, id, ttl, ttl);
+    if (!MSG_RF_SendPacketFrameRepeatedOnVfo(packet, true, true, sent_vfo, 1u)) {
+        MSG_STORE_SetOutboxStatusById(id, MSG_STATUS_FAILED);
+        return false;
+    }
     if (MSG_RF_AckEnabledNow()) {
         s_wait_ack_active = true;
         s_wait_ack_vfo = sent_vfo;

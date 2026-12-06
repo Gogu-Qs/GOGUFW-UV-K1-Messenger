@@ -29,11 +29,12 @@
 #include "driver/voice.h"
 #include "driver/py25q16.h"
 #include "functions.h"
+#include "fw_assets.h"
 #include "misc.h"
 #include "settings.h"
 #include "ui/ui.h"
 
-static const uint16_t BEEP_Classic_array[][3] = { /* Tone    Duration    Repeats  */                                     
+static const uint16_t BEEP_Classic_array[][3] FW_ASSET = { /* Tone, duration, repeats */
     [BEEP_NONE]                                   = {0,      0,          0      },
     [BEEP_1KHZ_60MS_OPTIONAL]                     = {1000,   60,         1      },
     [BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL]        = {500,    60,         2      },
@@ -73,6 +74,9 @@ void AUDIO_PlayBeep(BEEP_Type_t Beep)
 
     if (Beep >= ARRAY_SIZE(BEEP_Classic_array))
         return;
+
+    uint16_t beep[3];
+    FW_ASSETS_Read(BEEP_Classic_array[Beep], beep, sizeof(beep));
 
 #ifdef ENABLE_FMRADIO_EMBEDDED
     if (gFmRadioMode)
@@ -117,9 +121,8 @@ void AUDIO_PlayBeep(BEEP_Type_t Beep)
         BK4819_PlayToneRaw(650u, 45u); SYSTEM_DelayMs(55u);
         BK4819_PlayToneRaw(650u, 170u); SYSTEM_DelayMs(20u);
     } else {
-        for (uint8_t i = 0; i < BEEP_Classic_array[Beep][BEEP_REPEATS]; i++) {
-            BK4819_PlayToneRaw(BEEP_Classic_array[Beep][BEEP_TONE],
-                               BEEP_Classic_array[Beep][BEEP_DURATION]);
+        for (uint8_t i = 0; i < beep[BEEP_REPEATS]; i++) {
+            BK4819_PlayToneRaw(beep[BEEP_TONE], beep[BEEP_DURATION]);
             SYSTEM_DelayMs(20);
         }
     }

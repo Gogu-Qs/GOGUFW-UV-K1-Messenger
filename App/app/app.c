@@ -1140,6 +1140,22 @@ static void DualwatchAlternate(void)
     #endif
 }
 
+/* Number of additional receive windows needed to complete the watch cycle
+ * after the currently active receiver.  Messenger must not keep the radio
+ * permanently awake, but sleeping after only one Full-Watch side would miss
+ * the remaining VFO/priority channels. */
+static uint8_t DualwatchWindowsAfterCurrent(void)
+{
+#ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
+    if (gEeprom.DUAL_WATCH == DUAL_WATCH_FULL)
+    {
+        FullWatchInitialize();
+        return (uint8_t)(1u + gFullWatchBackgroundCount);
+    }
+#endif
+    return 1u;
+}
+
 static void CheckRadioInterrupts(void)
 {
     if (SCANNER_IsScanning())
@@ -1329,6 +1345,29 @@ static void CheckRadioInterrupts(void)
     }
 }
 
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+static void APP_ModalRadioServiceInternal(bool updateFunction)
+{
+    static uint8_t statusDivider;
+    if (gCurrentFunction != FUNCTION_POWER_SAVE || !gRxIdleMode)
+        CheckRadioInterrupts();
+    if (updateFunction && gCurrentFunction != FUNCTION_TRANSMIT) {
+#ifdef ENABLE_MESSENGER
+        MSG_RF_ServiceSquelchClose();
+#endif
+        HandleFunction();
+    }
+    if (gUpdateStatus || ++statusDivider >= 25u) {
+        statusDivider = 0u;
+        UI_DisplayStatus();
+        ST7565_BlitStatusLine();
+    }
+}
+
+void APP_ModalRadioService(void) { APP_ModalRadioServiceInternal(true); }
+void APP_OverlayRadioService(void) { APP_ModalRadioServiceInternal(false); }
+#endif
+
 void APP_EndTransmission(void)
 {
     // back to RX mode
@@ -1418,6 +1457,7 @@ static void HandleVox(void)
 }
 #endif
 
+__attribute__((noinline))
 void APP_Update(void)
 {
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
@@ -1534,8 +1574,12 @@ void APP_Update(void)
     if (gReducedService)
         return;
 
-    if (gCurrentFunction != FUNCTION_TRANSMIT)
+    if (gCurrentFunction != FUNCTION_TRANSMIT) {
+#ifdef ENABLE_MESSENGER
+        MSG_RF_ServiceSquelchClose();
+#endif
         HandleFunction();
+    }
 
 #ifdef ENABLE_FMRADIO_EMBEDDED
 //  if (gFmRadioCountdown_500ms > 0)
@@ -1571,6 +1615,9 @@ void APP_Update(void)
 
     // toggle between the VFO's if dual watch is enabled
     if (!SCANNER_IsScanning()
+#ifdef ENABLE_MESSENGER
+        && !MSG_RF_TransactionActive()
+#endif
         && gEeprom.DUAL_WATCH != DUAL_WATCH_OFF
         && gScheduleDualWatch
         && gScanStateDir == SCAN_OFF
@@ -1630,6 +1677,9 @@ void APP_Update(void)
 #ifdef ENABLE_NOAA
             || (gIsNoaaMode && (IS_NOAA_CHANNEL(gEeprom.ScreenChannel[0]) || IS_NOAA_CHANNEL(gEeprom.ScreenChannel[1])))
 #endif
+#ifdef ENABLE_MESSENGER
+            || MSG_RF_TransactionActive()
+#endif
         ) {
             gBatterySaveCountdown_10ms = battery_save_count_10ms;
         } else {
@@ -1644,7 +1694,17 @@ void APP_Update(void)
         && gVoiceWriteIndex == 0
 #endif
     ) {
-        static bool goToSleep;
+        static uint8_t watchWindowsRemaining;
+#ifdef ENABLE_MESSENGER
+        if (MSG_RF_TransactionActive())
+        {
+            gPowerSave_10ms = power_save1_10ms;
+            gRxIdleMode = false;
+            watchWindowsRemaining = gEeprom.DUAL_WATCH != DUAL_WATCH_OFF
+                ? DualwatchWindowsAfterCurrent() : 0u;
+        }
+        else
+#endif
         // wake up, enable RX then go back to sleep
         if (gRxIdleMode)
         {
@@ -1664,7 +1724,7 @@ void APP_Update(void)
             )
             {   // dual watch mode, advance to the next watched slot
                 DualwatchAlternate();
-                goToSleep = false;
+                watchWindowsRemaining = DualwatchWindowsAfterCurrent();
             }
 
             FUNCTION_Init();
@@ -1676,17 +1736,21 @@ void APP_Update(void)
 #ifdef ENABLE_FEAT_F4HWN_BEAM
             !gBeamActive &&
 #endif
-        (gEeprom.DUAL_WATCH == DUAL_WATCH_OFF || gScanStateDir != SCAN_OFF || gCssBackgroundScan || goToSleep))
+        (gEeprom.DUAL_WATCH == DUAL_WATCH_OFF || gScanStateDir != SCAN_OFF ||
+         gCssBackgroundScan || watchWindowsRemaining == 0u))
         {   // dual watch mode off or scanning or rssi update request
             // go back to sleep
 
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
-            gPowerSave_10ms = gEeprom.BATTERY_SAVE * (gWakeUp ? 200 : 10); // deep sleep now indexed on BatSav
+            /* Keep the normal RX wake cadence. Messenger's repeated WAKE
+             * frames are designed around this interval; screen state must not
+             * silently turn it into a much deeper RF sleep. */
+            gPowerSave_10ms = gEeprom.BATTERY_SAVE * 10;
 #else
             gPowerSave_10ms = gEeprom.BATTERY_SAVE * 10;
 #endif
             gRxIdleMode     = true;
-            goToSleep = false;
+            watchWindowsRemaining = 0u;
 
             BK4819_DisableVox();
             BK4819_Sleep();
@@ -1703,7 +1767,7 @@ void APP_Update(void)
             // advance to the next watched slot
             DualwatchAlternate();
             gPowerSave_10ms   = power_save1_10ms;
-            goToSleep = true;
+            --watchWindowsRemaining;
         }
 
         gPowerSaveCountdownExpired = false;
@@ -1886,6 +1950,7 @@ void CheckKeys(void)
     }
 }
 
+__attribute__((noinline))
 void APP_TimeSlice10ms(void)
 {
     gNextTimeslice = false;
@@ -2070,9 +2135,15 @@ void cancelUserInputModes(void)
 }
 
 // this is called once every 500ms
+__attribute__((noinline))
 void APP_TimeSlice500ms(void)
 {
     gNextTimeslice_500ms = false;
+#ifdef ENABLE_FEAT_F4HWN
+    if (gSquelchDisplayCountdown_500ms > 0 &&
+        --gSquelchDisplayCountdown_500ms == 0)
+        gUpdateDisplay = true;
+#endif
 #ifdef ENABLE_FEAT_F4HWN_ACTION_PICKER
     if (gActionPickerKey != 0 && gActionPickerTimeout_500ms > 0 &&
         --gActionPickerTimeout_500ms == 0)
@@ -2092,6 +2163,8 @@ void APP_TimeSlice500ms(void)
 
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     RXTX_LOG_Tick500ms();
+#elif defined(ENABLE_GOGUFW_RF_LOG_LITE)
+    GOGU_RFLOG_Tick500ms();
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN_RX_TX_TIMER
@@ -2169,7 +2242,9 @@ void APP_TimeSlice500ms(void)
 
     const int m = UI_MENU_GetCurrentMenuId();
 
-    if (gBacklightCountdown_500ms > 0 && !gAskToSave && !gCssBackgroundScan
+    /* Saving prompts and background CSS detection may postpone the screen
+     * saver, but they must not freeze BLTime indefinitely. */
+    if (gBacklightCountdown_500ms > 0
         // don't turn off backlight if user is in backlight menu option
         && !(gScreenToDisplay == DISPLAY_MENU && (m == MENU_ABR || m == MENU_ABR_MAX || m == MENU_ABR_MIN))
         && --gBacklightCountdown_500ms == 0

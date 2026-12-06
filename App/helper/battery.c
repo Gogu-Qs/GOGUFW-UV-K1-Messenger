@@ -21,6 +21,7 @@
 #include "driver/backlight.h"
 #include "driver/st7565.h"
 #include "functions.h"
+#include "fw_assets.h"
 #include "misc.h"
 #include "settings.h"
 #include "ui/battery.h"
@@ -51,7 +52,7 @@ const uint16_t    lowBatteryPeriod = 30;
 
 volatile uint16_t gPowerSave_10ms;
 
-const uint16_t Voltage2PercentageTable[][7][2] = {
+static const uint16_t Voltage2PercentageTable[][7][2] FW_ASSET = {
     [BATTERY_TYPE_1600_MAH] = {
         {828, 100},
         {814, 97 },
@@ -116,7 +117,8 @@ static_assert(
 
 unsigned int BATTERY_VoltsToPercent(const unsigned int voltage_10mV)
 {
-    const uint16_t (*crv)[2] = Voltage2PercentageTable[gEeprom.BATTERY_TYPE];
+    uint16_t crv[7][2];
+    FW_ASSETS_Read(Voltage2PercentageTable[gEeprom.BATTERY_TYPE], crv, sizeof(crv));
     const int mulipl = 1000;
     for (unsigned int i = 1; i < ARRAY_SIZE(Voltage2PercentageTable[BATTERY_TYPE_2200_MAH]); i++) {
         if (voltage_10mV > crv[i][0]) {
@@ -200,8 +202,13 @@ void BATTERY_GetReadings(const bool bDisplayBatteryLevel)
 
     if (PreviousBatteryLevel != gBatteryDisplayLevel)
     {
-        if(gBatteryDisplayLevel > 2)
+        if(gBatteryDisplayLevel > 2) {
+            /* The first boot sample is averaged with three zero-filled slots
+             * and can briefly assert low battery.  Clear that transient as
+             * soon as a valid level is established. */
+            gLowBattery = false;
             gLowBatteryConfirmed = false;
+        }
         else if (gBatteryDisplayLevel < 2)
         {
             gLowBattery = true;

@@ -8,7 +8,7 @@
  * existing cfg_load/cfg_save callbacks to edit one bounded asset block owned
  * by another installed app.  Writes remain deferred until the editor exits. */
 #define APP_CONFIG_PROXY_MAGIC 0x31505843u /* "CXP1" */
-#define APP_CONFIG_PROXY_MAX   117u
+#define APP_CONFIG_PROXY_MAX   122u
 #define APP_CONFIG_LOCAL_MAX   16u
 
 typedef struct {

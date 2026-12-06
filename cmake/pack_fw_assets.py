@@ -84,7 +84,7 @@ def main() -> int:
     args = parser.parse_args()
 
     sections = read_sections(args.elf.read_bytes())
-    payload = sections.get(".fw_assets", b"")
+    payload = sections.get(".fw_assets", b"") + sections.get(".mb_ramfunc", b"")
     if not payload:
         raise ValueError("the ELF has no .fw_assets payload")
     if PACK_HEADER_SIZE + len(payload) > ZONE_SIZE:

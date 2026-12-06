@@ -20,6 +20,12 @@
 
 #include "../app/action.h"
 #include "../app/dtmf.h"
+#ifdef ENABLE_GOGUFW_CALLTX
+    #include "../app/calltx_store.h"
+#endif
+#ifdef ENABLE_MESSENGER
+    #include "../app/messenger_store.h"
+#endif
 #include "../app/menu.h"
 #include "../bitmaps.h"
 #include "../board.h"
@@ -260,7 +266,7 @@ const char gSubMenu_SET_NAV[][17] FW_ASSET =
     "UP\nDOWN\nUV-K5(8)",
 };
 
-#ifndef ENABLE_FEAT_F4HWN
+#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
 const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
 {
     "OFF",
@@ -388,7 +394,13 @@ const char gSubMenu_SCRAMBLER[][7] FW_ASSET =
     X(ACTION_OPT_REMOVE_OFFSET,  "REMOVE\nOFFSET") \
     X(ACTION_OPT_FOXHUNT,        "FOX HUNT") \
     X(ACTION_OPT_BEACON,         "BEACON") \
-    X(ACTION_OPT_TONECALL,       "TONE CALL")
+    X(ACTION_OPT_TONECALL,       "TONE CALL") \
+    X(ACTION_OPT_MESSENGER,      "MESSENGER") \
+    X(ACTION_OPT_HEARD,          "HEARD") \
+    X(ACTION_OPT_CALLTX,         "CALL TX") \
+    X(ACTION_OPT_RF_LOG_LITE,    "RF LOG\nLITE") \
+    X(ACTION_OPT_REGA_ALARM,     "REGA\nALARM") \
+    X(ACTION_OPT_REGA_TEST,      "REGA TEST")
 
 #define SIDEFUNCTION_NAME_ENTRY(action, name) [action] = name,
 const char gSubMenu_SIDEFUNCTIONS[ACTION_OPT_LEN][14] FW_ASSET =
@@ -461,6 +473,9 @@ const char CategoryNames[CAT_COUNT][9] FW_ASSET = {
     [CAT_AUDIO]    = "Audio",
     [CAT_RADIO]    = "Radio",
     [CAT_DTMF]     = "DTMF",
+#ifdef ENABLE_MESSENGER
+    [CAT_MESSENGER]= "Messenger",
+#endif
     [CAT_SERVICE]  = "Service",
     [CAT_ALL]      = "All",
 };
@@ -469,7 +484,7 @@ const char CategoryNames[CAT_COUNT][9] FW_ASSET = {
 // l'enum (menu.h) : sur un preset qui ne les compile pas, ils ne sont pas
 // references (sinon build KO, ex. preset Custom). Les autres MENU_SET_* sont
 // sous ENABLE_FEAT_F4HWN, garanti par la dependance CMake (App/CMakeLists.txt).
-static const uint8_t CatChannels[] = {
+static const uint8_t CatChannels[] FW_ASSET = {
     MENU_STEP, MENU_TXP, MENU_SET_PWR, MENU_R_DCS, MENU_R_CTCS, MENU_T_DCS,
     MENU_T_CTCS, MENU_SFT_D, MENU_OFFSET, MENU_W_N,
 #ifdef ENABLE_FEAT_F4HWN_NARROWER
@@ -481,20 +496,20 @@ static const uint8_t CatChannels[] = {
     MENU_SET_CFG,
 #endif
 };
-static const uint8_t CatScan[]    = {
+static const uint8_t CatScan[] FW_ASSET = {
     MENU_S_LIST, MENU_S_PRI, MENU_S_PRI_CH_1, MENU_S_PRI_CH_2, MENU_SC_REV,
 #ifdef ENABLE_FEAT_F4HWN_SCAN_FASTER
     MENU_SET_SCN,
 #endif
 };
-static const uint8_t CatKeys[]    = {
+static const uint8_t CatKeys[] FW_ASSET = {
     MENU_F1SHRT, MENU_F1LONG, MENU_F2SHRT, MENU_F2LONG, MENU_MLONG, MENU_AUTOLK, MENU_SET_LCK,
 #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
     MENU_SET_KEY,
 #endif
     MENU_SET_PTT, MENU_1_CALL,
 };
-static const uint8_t CatPower[]   = {
+static const uint8_t CatPower[] FW_ASSET = {
     MENU_SAVE, MENU_BAT_TXT,
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
     MENU_SET_OFF,
@@ -503,7 +518,7 @@ static const uint8_t CatPower[]   = {
     MENU_SET_SAV,
 #endif
 };
-static const uint8_t CatDisplay[] = {
+static const uint8_t CatDisplay[] FW_ASSET = {
     MENU_MDF, MENU_PONMSG, MENU_ABR, MENU_ABR_MIN, MENU_ABR_MAX,
     MENU_ABR_ON_TX_RX, MENU_SET_CTR, MENU_SET_INV, MENU_SET_MET, MENU_SET_GUI,
     MENU_VOL,
@@ -511,9 +526,12 @@ static const uint8_t CatDisplay[] = {
     MENU_SET_FNT,
 #endif
 };
-static const uint8_t CatTimers[]  = { MENU_TOT, MENU_SET_TOT, MENU_SET_EOT, MENU_SET_TMR };
-static const uint8_t CatAudio[]   = {
+static const uint8_t CatTimers[] FW_ASSET = { MENU_TOT, MENU_SET_TOT, MENU_SET_EOT, MENU_SET_TMR };
+static const uint8_t CatAudio[] FW_ASSET = {
     MENU_MIC, MENU_MIC_BAR, MENU_BEEP,
+#ifdef ENABLE_GOGUFW_CALLTX
+    MENU_CALL_TONE, MENU_CALL_VOL,
+#endif
 #ifdef ENABLE_FEAT_F4HWN_VOL
     MENU_SET_VOL,
 #endif
@@ -521,13 +539,23 @@ static const uint8_t CatAudio[]   = {
     MENU_SET_AUD, MENU_SET_RXG,
 #endif
 };
-static const uint8_t CatRadio[]   = { MENU_SQL, MENU_STE, MENU_RP_STE, MENU_ROGER, MENU_VOX, MENU_TDR };
-static const uint8_t CatDtmf[]    = { MENU_UPCODE, MENU_DWCODE, MENU_D_ST, MENU_D_PRE, MENU_D_LIVE_DEC };
-static const uint8_t CatService[] = { MENU_F_LOCK, MENU_350EN, MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV, MENU_RESET };
+static const uint8_t CatRadio[] FW_ASSET = {
+    MENU_SQL, MENU_STE, MENU_RP_STE, MENU_ROGER, MENU_VOX, MENU_TDR,
+#ifdef ENABLE_GOGUFW_SCRAMBLER
+    MENU_SCR,
+#endif
+};
+static const uint8_t CatDtmf[] FW_ASSET = { MENU_UPCODE, MENU_DWCODE, MENU_D_ST, MENU_D_PRE, MENU_D_LIVE_DEC };
+#ifdef ENABLE_MESSENGER
+static const uint8_t CatMessenger[] FW_ASSET = {
+    MENU_MSG_RX, MENU_MSG_CSG, MENU_MSG_ACK, MENU_MSG_BEEP, MENU_MSG_LED, MENU_RNG_RSP
+};
+#endif
+static const uint8_t CatService[] FW_ASSET = { MENU_F_LOCK, MENU_350EN, MENU_BATCAL, MENU_BATTYP, MENU_SET_NAV, MENU_RESET };
 
 typedef struct { const uint8_t *ids; uint8_t len; } cat_list_t;
 
-static const cat_list_t CategoryLists[CAT_COUNT] = {
+static const cat_list_t CategoryLists[CAT_COUNT] FW_ASSET = {
     [CAT_CHANNELS] = { CatChannels, ARRAY_SIZE(CatChannels) },
     [CAT_SCAN]     = { CatScan,     ARRAY_SIZE(CatScan)     },
     [CAT_KEYS]     = { CatKeys,     ARRAY_SIZE(CatKeys)     },
@@ -537,6 +565,9 @@ static const cat_list_t CategoryLists[CAT_COUNT] = {
     [CAT_AUDIO]    = { CatAudio,    ARRAY_SIZE(CatAudio)    },
     [CAT_RADIO]    = { CatRadio,    ARRAY_SIZE(CatRadio)    },
     [CAT_DTMF]     = { CatDtmf,     ARRAY_SIZE(CatDtmf)     },
+#ifdef ENABLE_MESSENGER
+    [CAT_MESSENGER]= { CatMessenger,ARRAY_SIZE(CatMessenger)},
+#endif
     [CAT_SERVICE]  = { CatService,  ARRAY_SIZE(CatService)  },
     [CAT_ALL]      = { NULL, 0 },
 };
@@ -573,10 +604,14 @@ uint8_t UI_MENU_CategoryItemCount(uint8_t cat)
         return n;
     }
 
-    const cat_list_t *cl = &CategoryLists[cat];
-    for (uint8_t k = 0; k < cl->len; k++)
-        if (menu_find_idx(cl->ids[k]) != 0xFF)
+    cat_list_t list;
+    FW_ASSETS_Read(&CategoryLists[cat], &list, sizeof(list));
+    for (uint8_t k = 0; k < list.len; k++) {
+        uint8_t id;
+        FW_ASSETS_Read(&list.ids[k], &id, sizeof(id));
+        if (menu_find_idx(id) != 0xFF)
             n++;
+    }
     return n;
 }
 
@@ -647,10 +682,13 @@ void UI_MENU_BuildView(void)
 #ifdef ENABLE_FEAT_F4HWN_MENU_CAT
     if (gMenuCategory != CAT_ALL)
     {
-        const cat_list_t *cl = &CategoryLists[gMenuCategory];
-        for (uint8_t k = 0; k < cl->len; k++)
+        cat_list_t list;
+        FW_ASSETS_Read(&CategoryLists[gMenuCategory], &list, sizeof(list));
+        for (uint8_t k = 0; k < list.len; k++)
         {
-            uint8_t idx = menu_find_idx(cl->ids[k]);
+            uint8_t id;
+            FW_ASSETS_Read(&list.ids[k], &id, sizeof(id));
+            uint8_t idx = menu_find_idx(id);
             if (idx != 0xFF)
                 gMenuIndices[gMenuListCount++] = idx;
         }
@@ -674,6 +712,21 @@ char    edit_original[17]; // a copy of the text before editing so that we can e
 char    edit[17];
 int     edit_index;
 bool    edit_is_uppercase = false;
+
+extern uint8_t gMenuTextEditorMode;
+
+static void UI_MENU_DrawUnifiedTextEditor(const int m)
+{
+    const uint8_t max_len =
+#ifdef ENABLE_MESSENGER
+        m == MENU_MSG_CSG ? MSG_CALLSIGN_EDIT_LEN :
+#endif
+        10u;
+    const char *title = m == MENU_MEM_NAME ? "CHNAME" : "CALLSIGN";
+    const char *mode = gMenuTextEditorMode == 2u ? "2" :
+                       gMenuTextEditorMode == 1u ? "b" : "B";
+    UI_GOGU_DrawTextEditor(title, edit, max_len, "SAVE", mode, false, "F:DEL");
+}
 
 static void UI_MENU_DrawTopRightRoundedBadge(const char *text, const uint8_t line, const bool center_in_area, const uint8_t area_x1, const uint8_t area_x2)
 {
@@ -846,6 +899,17 @@ void UI_DisplayMenu(void)
 #endif
 
     const int m = UI_MENU_GetCurrentMenuId();
+
+    if (gIsInSubMenu && edit_index >= 0 &&
+        (m == MENU_MEM_NAME
+#ifdef ENABLE_MESSENGER
+         || m == MENU_MSG_CSG
+#endif
+        )) {
+        UI_MENU_DrawUnifiedTextEditor(m);
+        ST7565_BlitFullScreen();
+        return;
+    }
 
 #ifdef ENABLE_DTMF_CALLING
     char               Contact[16];
@@ -1074,7 +1138,7 @@ void UI_DisplayMenu(void)
             MENU_SET_CHOICES(gSubMenu_W_N);
             goto copy_menu_choice;
 
-#ifndef ENABLE_FEAT_F4HWN
+#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
         case MENU_SCR:
             FW_ASSETS_STRCPY(String, gSubMenu_SCRAMBLER, gSubMenuSelection);
             #if 1
@@ -1174,6 +1238,12 @@ void UI_DisplayMenu(void)
         case MENU_SET_TMR:
         case MENU_S_PRI:
 #endif
+#ifdef ENABLE_MESSENGER
+        case MENU_MSG_RX:
+        case MENU_MSG_ACK:
+        case MENU_MSG_BEEP:
+        case MENU_RNG_RSP:
+#endif
             MENU_SET_CHOICES(gSubMenu_OFF_ON);
             goto copy_menu_choice;
 
@@ -1226,43 +1296,8 @@ void UI_DisplayMenu(void)
             if (valid)
             {
                 const uint32_t frequency = SETTINGS_FetchChannelFrequency(gSubMenuSelection);
-
-                //if (!gIsInSubMenu || edit_index < 0)
-                if (!gIsInSubMenu)
-                    edit_index = -1;
-                if (edit_index < 0)
-                {   // show the channel name
-                    SETTINGS_FetchChannelName(String, gSubMenuSelection);
-                    char *pPrintStr = String[0] ? String : "--";
-                    UI_PrintString(pPrintStr, menu_item_x1, menu_item_x2, 2, 8);
-                }
-                else
-                {   // show the channel name being edited
-                    //UI_PrintString(edit, menu_item_x1, 0, 2, 8);
-                    UI_PrintString(edit, menu_item_x1, menu_item_x2, 2, 8);
-                    if (edit_index < 10) {
-                        // UI_PrintString("^", menu_item_x1 - 1 + (8 * edit_index),0, 4, 8); // show the cursor
-                        uint8_t x = menu_item_x1 - 1;
-                        for (uint8_t i = 0; i < 10; i++) 
-                        {
-                            if (i != edit_index) 
-                            {
-                                if (edit[i] != 'g' && edit[i] != 'j')
-                                {
-                                    UI_DrawLineBuffer(gFrameBuffer, x, 29, x + 6, 29, 1);
-                                }
-                            }
-                            else 
-                            {
-                                UI_DrawLineBuffer(gFrameBuffer, x + 2, 30, x + 4, 30, 1);
-                                UI_DrawPixelBuffer(gFrameBuffer, x + 3, 29, 1);
-                            }
-                            x += 8;
-                        }
-                        
-                        UI_PrintStringSmallNormal(edit_is_uppercase ? "ABC" : "abc", 77, 0, 4);
-                    }
-                }
+                SETTINGS_FetchChannelName(String, gSubMenuSelection);
+                UI_PrintString(String[0] ? String : "--", menu_item_x1, menu_item_x2, 2, 8);
 
                 if (!gAskForConfirmation)
                 {   // show the frequency so that the user knows the channels frequency
@@ -1404,6 +1439,35 @@ void UI_DisplayMenu(void)
         case MENU_ROGER:
             MENU_SET_CHOICES(gSubMenu_ROGER);
             goto copy_menu_choice;
+
+#ifdef ENABLE_GOGUFW_CALLTX
+        case MENU_CALL_TONE:
+        {
+            uint8_t value = (uint8_t)gSubMenuSelection;
+            if (!gIsInSubMenu) { CALLTX_STORE_Init(); value = gCallTxTone; }
+            if (value > 4u) value = 0u;
+            sprintf(String, "TONE%u", (unsigned)value + 1u);
+            break;
+        }
+        case MENU_CALL_VOL:
+        {
+            uint8_t value = (uint8_t)gSubMenuSelection;
+            if (!gIsInSubMenu) { CALLTX_STORE_Init(); value = gCallTxVol; }
+            strcpy(String, value ? "HIGH" : "LOW");
+            break;
+        }
+#endif
+
+#ifdef ENABLE_MESSENGER
+        case MENU_MSG_CSG:
+            strncpy(String, gMessengerConfig.callsign, MSG_CALLSIGN_EDIT_LEN);
+            String[MSG_CALLSIGN_EDIT_LEN] = 0;
+            break;
+        case MENU_MSG_LED:
+            strcpy(String, gSubMenuSelection == 0u ? "OFF" :
+                           gSubMenuSelection == 1u ? "GREEN" : "YELLOW");
+            break;
+#endif
 
         case MENU_VOL: {
             // SysInf is paginated. Pages appear in this order, only when their

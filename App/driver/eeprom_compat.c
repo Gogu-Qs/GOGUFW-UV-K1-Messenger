@@ -24,6 +24,7 @@
 
 #include "driver/eeprom.h"
 #include "driver/py25q16.h"
+#include "fw_assets.h"
 #include <string.h>
 
 #define HOLE_ADDR 0x1000000
@@ -37,7 +38,12 @@ typedef struct
 
 #define _MK_MAPPING(PY25Q16_Addr, EEPROM_From, EEPROM_To) {PY25Q16_Addr, EEPROM_From, EEPROM_To - EEPROM_From}
 
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+static AddrMapping_t ADDR_MAPPINGS[15] __attribute__((section(".noncacheable")));
+static const AddrMapping_t ADDR_MAPPINGS_ASSET[] FW_ASSET = {
+#else
 static const AddrMapping_t ADDR_MAPPINGS[] = {
+#endif
     _MK_MAPPING(0x000000, 0x000000, 0x001000),  // 256 MR Freq * 16 Bytes (ex 0x000000)
     _MK_MAPPING(0x001000, 0x001000, 0x002000),  // 256 MR Freq * 16 Bytes
     _MK_MAPPING(0x002000, 0x002000, 0x003000),  // 256 MR Freq * 16 Bytes
@@ -79,6 +85,12 @@ static const AddrMapping_t ADDR_MAPPINGS[] = {
                                                 // [0x08..0x407] 128x64 monochrome bitmap, 1024 Bytes
                                                 // ST7565-native: 8 pages * 128 columns, column-major LSB-top
 
+    /* GOGUFW compatibility windows used by its CHIRP module. The Messenger
+     * sector is a flat, managed mirror of the journal-backed Message Vault;
+     * it is imported on the next boot, never used as the runtime database. */
+    _MK_MAPPING(0x013000, 0x00D000, 0x00E000),  // FM broadcast names
+    _MK_MAPPING(0x012000, 0x00E000, 0x00F000),  // Messenger/call settings + drafts
+
     // Not mapped, for documentation only (the EEPROM API uses 16-bit
     // addresses and could not reach a 32 KB window anyway):
     //
@@ -86,6 +98,15 @@ static const AddrMapping_t ADDR_MAPPINGS[] = {
     //                       (ENABLE_FEAT_F4HWN_RXTX_LOG, accessed directly
     //                       by app/rxtx_log.c, not through this layer)
 };
+
+void EEPROM_InitCompatAssets(void)
+{
+#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
+    _Static_assert(sizeof(ADDR_MAPPINGS) == sizeof(ADDR_MAPPINGS_ASSET),
+                   "EEPROM mapping cache size mismatch");
+    FW_ASSETS_COPY(ADDR_MAPPINGS, ADDR_MAPPINGS_ASSET);
+#endif
+}
 
 static void AddrTranslate(uint16_t EEPROM_Addr, uint16_t Size, uint32_t *PY25Q16_Addr_out, uint16_t *Size_out, bool *End_out);
 

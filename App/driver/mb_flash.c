@@ -19,6 +19,7 @@
 
 #include "driver/mb_flash.h"
 #include "driver/py25q16.h"
+#include "gogufw_storage.h"
 #ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
     #include "fw_assets.h"
 #endif
@@ -126,21 +127,21 @@ static void MB_PrepareInternalFlash(void)
 
 /* Polled single-byte SPI2 transfer. The result is returned through out so
  * timeout and received 0xFF remain distinguishable. */
-MB_RAM_HELPER static bool mb_ram_spi(uint8_t v, uint8_t *out)
+MB_RAM_HELPER static bool mb_ram_spi(SPI_TypeDef *spi, uint8_t v, uint8_t *out)
 {
     uint32_t timeout = MB_RAM_SPI_TIMEOUT;
-    while (!(SPI2->SR & SPI_SR_TXE))
+    while (!(spi->SR & SPI_SR_TXE))
         if (!--timeout)
             return false;
 
-    *(volatile uint8_t *)&SPI2->DR = v;
+    *(volatile uint8_t *)&spi->DR = v;
 
     timeout = MB_RAM_SPI_TIMEOUT;
-    while (!(SPI2->SR & SPI_SR_RXNE))
+    while (!(spi->SR & SPI_SR_RXNE))
         if (!--timeout)
             return false;
 
-    *out = *(volatile uint8_t *)&SPI2->DR;
+    *out = *(volatile uint8_t *)&spi->DR;
     return true;
 }
 
@@ -162,39 +163,22 @@ MB_RAM_HELPER __attribute__((noreturn)) static void mb_ram_reset(void)
     for (;;) { }
 }
 
-/* Minimal SPI1 LCD writer. A display timeout merely disables progress updates:
- * it must never abort or delay the safety-critical flash copy. */
-MB_RAM_HELPER static bool mb_ram_lcd_spi(uint8_t v)
-{
-    uint32_t timeout = MB_RAM_SPI_TIMEOUT;
-    while (!(SPI1->SR & SPI_SR_TXE))
-        if (!--timeout)
-            return false;
-    *(volatile uint8_t *)&SPI1->DR = v;
-
-    timeout = MB_RAM_SPI_TIMEOUT;
-    while (!(SPI1->SR & SPI_SR_RXNE))
-        if (!--timeout)
-            return false;
-    (void)*(volatile uint8_t *)&SPI1->DR;
-    return true;
-}
-
 __attribute__((always_inline)) static inline bool mb_ram_progress_blit(const uint8_t *line)
 {
-    uint32_t ok = 1u;
+    uint8_t ignored;
+    uint8_t ok = 1u;
     GPIOB->BRR = MB_LCD_CS_PIN;
     GPIOA->BRR = MB_LCD_A0_PIN;       /* command */
 
-    if (!mb_ram_lcd_spi(0xB7u) ||     /* LCD page 7 */
-        !mb_ram_lcd_spi(0x10u) ||     /* column high nibble */
-        !mb_ram_lcd_spi(0x04u))       /* visible RAM starts at column 4 */
+    if (!mb_ram_spi(SPI1, 0xB7u, &ignored) || /* LCD page 7 */
+        !mb_ram_spi(SPI1, 0x10u, &ignored) || /* column high nibble */
+        !mb_ram_spi(SPI1, 0x04u, &ignored))   /* visible RAM starts at column 4 */
         ok = 0u;
 
     GPIOA->BSRR = MB_LCD_A0_PIN;      /* data */
     if (ok)
         for (uint32_t i = 0; i < 128u; i++)
-            if (!mb_ram_lcd_spi(line[i]))
+            if (!mb_ram_spi(SPI1, line[i], &ignored))
             {
                 ok = 0u;
                 break;
@@ -203,34 +187,6 @@ __attribute__((always_inline)) static inline bool mb_ram_progress_blit(const uin
     return ok != 0u;
 }
 
-/* Blank the whole LCD RAM (all 8 pages) right before the reset. The MCU reset
- * leaves the display controller powered and still showing the "Restore slot N"
- * screen; it stays visible through the next boot until ST7565_Init re-inits the
- * panel. Wiping it here means the reboot window shows nothing instead of a
- * stale restore screen. Best-effort: a display timeout just leaves it as-is. */
-__attribute__((always_inline)) static inline void mb_ram_lcd_clear(void)
-{
-    for (uint8_t page = 0; page < 8u; page++)
-    {
-        GPIOB->BRR = MB_LCD_CS_PIN;
-        GPIOA->BRR = MB_LCD_A0_PIN;             /* command */
-        if (!mb_ram_lcd_spi((uint8_t)(0xB0u | page)) ||  /* set page 0..7 */
-            !mb_ram_lcd_spi(0x10u) ||           /* column high nibble */
-            !mb_ram_lcd_spi(0x04u))             /* visible RAM starts at column 4 */
-        {
-            GPIOB->BSRR = MB_LCD_CS_PIN;
-            return;
-        }
-        GPIOA->BSRR = MB_LCD_A0_PIN;            /* data */
-        for (uint32_t i = 0; i < 128u; i++)
-            if (!mb_ram_lcd_spi(0x00u))
-            {
-                GPIOB->BSRR = MB_LCD_CS_PIN;
-                return;
-            }
-        GPIOB->BSRR = MB_LCD_CS_PIN;
-    }
-}
 __attribute__((section(MB_RAM_SECTION), noinline, used))
 static void MB_RamReflash(uint32_t intAddr, uint32_t extAddr, uint32_t imageSize,
                           uint8_t *progressLine)
@@ -275,14 +231,14 @@ static void MB_RamReflash(uint32_t intAddr, uint32_t extAddr, uint32_t imageSize
             /* Read only CRC-validated image bytes. The rest of the page stays
              * 0xFF when imageSize is not page-aligned. */
             GPIOA->BRR = MB_CS_PIN;             /* CS low */
-            if (!mb_ram_spi(0x03u, &ignored) ||
-                !mb_ram_spi((extAddr >> 16) & 0xFFu, &ignored) ||
-                !mb_ram_spi((extAddr >> 8) & 0xFFu, &ignored) ||
-                !mb_ram_spi(extAddr & 0xFFu, &ignored))
+            if (!mb_ram_spi(SPI2, 0x03u, &ignored) ||
+                !mb_ram_spi(SPI2, (extAddr >> 16) & 0xFFu, &ignored) ||
+                !mb_ram_spi(SPI2, (extAddr >> 8) & 0xFFu, &ignored) ||
+                !mb_ram_spi(SPI2, extAddr & 0xFFu, &ignored))
                 goto fatal_reset;
 
             for (uint32_t i = 0; i < readSize; i++)
-                if (!mb_ram_spi(0xFFu, &buf[i]))
+                if (!mb_ram_spi(SPI2, 0xFFu, &buf[i]))
                     goto fatal_reset;
 
             GPIOA->BSRR = MB_CS_PIN;            /* CS high */
@@ -359,7 +315,7 @@ static void MB_RamReflash(uint32_t intAddr, uint32_t extAddr, uint32_t imageSize
             pagesDone++;
             if ((pagesDone & 3u) == 0u)
                 progressLine[MB_PROGRESS_FIRST_COL + (pagesDone >> 2) - 1u] = MB_PROGRESS_FILLED;
-            if ((pagesDone & 31u) == 0u || regionRemaining == MB_FLASH_PAGE)
+            if ((pagesDone & 31u) == 0u)
                 lcdEnabled = mb_ram_progress_blit(progressLine);
         }
 
@@ -370,8 +326,6 @@ static void MB_RamReflash(uint32_t intAddr, uint32_t extAddr, uint32_t imageSize
     }
 
     FLASH->CR |= FLASH_CR_LOCK;
-    if (lcdEnabled)
-        mb_ram_lcd_clear();
     mb_ram_reset();
 
 fatal_reset:
@@ -392,32 +346,23 @@ static volatile int mb_spi_err;
 
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT_OVERLAY
 /* Linker-provided load/execution bounds for the restore stub. Its execution
- * address aliases the PY25Q16 sector cache; its load image remains in flash. */
+ * address aliases the PY25Q16 sector cache; the matched/CRC-checked load image
+ * lives at the end of the external firmware asset pack. */
 extern uint8_t __mb_ramfunc_load_start;
 extern uint8_t __mb_ramfunc_start;
 extern uint8_t __mb_ramfunc_end;
 
 static bool mb_load_ram_reflash_overlay(void)
 {
-    const volatile uint8_t *src = &__mb_ramfunc_load_start;
-    volatile uint8_t *dst = &__mb_ramfunc_start;
-    volatile uint8_t *end = &__mb_ramfunc_end;
-
-    /* Volatile byte copies prevent a library memcpy call. The copy itself runs
-     * while internal flash is still fully available. */
-    while (dst < end)
-        *dst++ = *src++;
+    const uint32_t size = (uint32_t)(&__mb_ramfunc_end - &__mb_ramfunc_start);
+    if (!FW_ASSETS_IsValid() || size == 0u)
+        return false;
+    FW_ASSETS_Read(&__mb_ramfunc_load_start, &__mb_ramfunc_start, size);
 
     /* Cortex-M0+ has no instruction cache, but the barriers ensure that every
      * store is visible before the following BLX starts fetching the stub. */
     __DSB();
     __ISB();
-
-    src = &__mb_ramfunc_load_start;
-    dst = &__mb_ramfunc_start;
-    while (dst < end)
-        if (*dst++ != *src++)
-            return false;
 
     return true;
 }
@@ -715,15 +660,11 @@ uint8_t MB_RestoreSlot(uint8_t slot, uint8_t *progress_line)
      * Mask IRQs first, then explicitly stop SPI2 DMA before overwriting the
      * cache. Keeping both operations local avoids relying on validation's
      * current polled-SPI implementation and closes any IRQ re-arm window. */
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
-    mb_spi_polled_mode();
     PY25Q16_InvalidateCache();
     if (!mb_load_ram_reflash_overlay())
-    {
-        __set_PRIMASK(primask);
         return MB_ERR_RAM_LOAD;
-    }
+    __disable_irq();
+    mb_spi_polled_mode();
 #endif
 
     /* Valid and, for the overlay path, safely loaded: the RAM stub copies
@@ -800,6 +741,11 @@ _Static_assert((MB_ASSET_REGION_BASE % MB_EXT_SECTOR) == 0u &&
                "asset zones must be whole 4 KiB sectors");
 _Static_assert(MB_ASSET_REGION_BASE + MB_SLOT_COUNT * MB_ASSET_SLOT_SIZE <= 0x001DE000u,
                "asset zones must end below the Sonic 4K reserve");
+_Static_assert(MB_ASSET_REGION_BASE == GOGU_FW_ASSET_BASE &&
+               MB_ASSET_REGION_BASE + MB_SLOT_COUNT * MB_ASSET_SLOT_SIZE == GOGU_FW_ASSET_END &&
+               GOGU_GUARD_END == GOGU_FW_ASSET_BASE &&
+               GOGU_FW_ASSET_END == GOGU_SONIC_RESERVE_BASE,
+               "GOGUFW guard/assets overlap another external-flash partition");
 
 static uint32_t mb_asset_base(uint8_t slot)
 {

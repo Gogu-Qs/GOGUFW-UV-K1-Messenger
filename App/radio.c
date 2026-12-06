@@ -21,6 +21,9 @@
     #include "app/app.h"
 #endif
 #include "app/dtmf.h"
+#ifdef ENABLE_MESSENGER
+    #include "app/messenger_rf.h"
+#endif
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     #include "app/rxtx_log.h"
 #endif
@@ -38,6 +41,12 @@
 #include "helper/battery.h"
 #include "misc.h"
 #include "radio.h"
+#ifdef ENABLE_GOGUFW_CALLTX
+    #include "app/calltx.h"
+#endif
+#ifdef ENABLE_GOGUFW_RF_LOG_LITE
+    #include "app/rf_log.h"
+#endif
 #include "settings.h"
 #include "ui/menu.h"
 
@@ -272,6 +281,8 @@ void RADIO_InitInfo(VFO_Info_t *pInfo, const uint16_t ChannelSave, const uint32_
     pInfo->CHANNEL_SAVE             = ChannelSave;
     pInfo->FrequencyReverse         = false;
     pInfo->TX_LOCK                  = true;
+    pInfo->NO_FSK_TX                = false;
+    pInfo->NO_ROGER                 = false;
     pInfo->OUTPUT_POWER             = OUTPUT_POWER_LOW1;
     pInfo->freq_config_RX.Frequency = Frequency;
     pInfo->freq_config_TX.Frequency = Frequency;
@@ -924,7 +935,7 @@ void RADIO_SetupRegisters(bool switchToForeground)
                     break;
             }
 
-#ifndef ENABLE_FEAT_F4HWN
+#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
             if (gRxVfo->SCRAMBLING_TYPE > 0 && gSetting_ScrambleEnable)
                 BK4819_EnableScramble(gRxVfo->SCRAMBLING_TYPE - 1);
             else
@@ -972,6 +983,10 @@ void RADIO_SetupRegisters(bool switchToForeground)
 
     // enable/disable BK4819 selected interrupts
     BK4819_WriteRegister(BK4819_REG_3F, InterruptMask);
+
+#ifdef ENABLE_MESSENGER
+    MSG_RF_OnRadioSetupRegisters();
+#endif
 
     FUNCTION_Init();
 
@@ -1219,13 +1234,19 @@ void RADIO_SetModulation(ModulationMode_t modulation)
     RADIO_SetupAGC(modulation == MODULATION_AM, false);
 }
 
+static uint8_t lastAGCSettings = 0xFFu;
+
+void RADIO_InvalidateAGCCache(void)
+{
+    lastAGCSettings = 0xFFu;
+}
+
 void RADIO_SetupAGC(bool listeningAM, bool disable)
 {
-    static uint8_t lastSettings = 0xFF;
     uint8_t newSettings = (listeningAM << 1) | disable;
-    if (lastSettings == newSettings)
+    if (lastAGCSettings == newSettings)
         return;
-    lastSettings = newSettings;
+    lastAGCSettings = newSettings;
 
     BK4819_SetAGC(!disable);
     BK4819_InitAGC(listeningAM);
@@ -1346,6 +1367,8 @@ void RADIO_PrepareTX(void)
 
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     RXTX_LOG_BeginTx(gCurrentVfo);
+#elif defined(ENABLE_GOGUFW_RF_LOG_LITE)
+    GOGU_RFLOG_BeginTx(gCurrentVfo);
 #endif
 
     gTxTimerCountdown_500ms = 0;            // no timeout
@@ -1413,7 +1436,12 @@ void RADIO_SendEndOfTransmission(void)
         }
     #endif
 
-    BK4819_PlayRoger(Bandwidth);
+#ifdef ENABLE_GOGUFW_CALLTX
+    if (!gCallToneTxActive && !gCurrentVfo->NO_ROGER)
+#else
+    if (!gCurrentVfo->NO_ROGER)
+#endif
+        BK4819_PlayRoger(Bandwidth);
     DTMF_SendEndOfTransmission();
 
     // send the CTCSS/DCS tail tone - allows the receivers to mute the usual FM squelch tail/crash

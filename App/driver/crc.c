@@ -21,6 +21,8 @@ void CRC_Init(void)
 {
 }
 
+/* GCC 15 otherwise replaces the bit loop with a hidden 512-byte table. */
+__attribute__((optimize("Oz", "no-tree-loop-optimize")))
 uint16_t CRC_Calculate(const void *pBuffer, uint16_t Size)
 {
     const uint8_t *pData = (const uint8_t *)pBuffer;
@@ -32,17 +34,8 @@ uint16_t CRC_Calculate(const void *pBuffer, uint16_t Size)
         Crc ^= (pData[i] << 8);
 
         for (int j = 0; j < 8; j++)
-        {
-            // Check bit [15]
-            if (Crc >> 15)
-            {
-                Crc = (Crc << 1) ^ 0x1021;
-            }
-            else
-            {
-                Crc = Crc << 1;
-            }
-        }
+            Crc = (uint16_t)((Crc << 1) ^
+                  (0x1021u & (uint16_t)(0u - (Crc >> 15))));
     }
 
     return Crc;

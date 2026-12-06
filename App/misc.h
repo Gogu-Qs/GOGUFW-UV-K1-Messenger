@@ -173,6 +173,7 @@ extern enum BacklightOnRxTx_t gSetting_backlight_on_tx_rx;
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
+    #define SQUELCH_DISPLAY_TIMEOUT_500MS 6u
     // Keypad lock scope. Values are BOTH a bitmask (ACTIONS/PTT bits tested
     // individually) AND a contiguous 0..3 menu index: the order must stay
     // aligned with gSubMenu_SET_LCK[] and any new entry must keep the range
@@ -475,6 +476,7 @@ extern volatile uint8_t      boot_counter_10ms;
     extern uint8_t               gBacklightTimeOriginal;
     extern uint8_t               gBacklightBrightnessOld;
     extern uint8_t               gSquelchLevelOriginal;
+    extern uint8_t               gSquelchDisplayCountdown_500ms;
     extern uint8_t               gPttOnePushCounter;
     extern uint32_t              gBlinkCounter;
 

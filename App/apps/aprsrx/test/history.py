@@ -3,7 +3,7 @@
 from collections import deque
 import random
 
-HISTORY = 5
+HISTORY = 3
 
 
 def check_rotation():

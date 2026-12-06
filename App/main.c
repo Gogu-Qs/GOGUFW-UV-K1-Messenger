@@ -20,6 +20,7 @@
 
 #include "audio.h"
 #include "board.h"
+#include "dcs.h"
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     #include "app/rxtx_log.h"
 #endif
@@ -47,6 +48,7 @@
 
 #include "driver/backlight.h"
 #include "driver/bk4819.h"
+#include "driver/eeprom.h"
 #include "driver/gpio.h"
 #include "driver/system.h"
 #include "driver/systick.h"
@@ -86,7 +88,8 @@ void _putchar(__attribute__((unused)) char c)
 
 }
 
-void Main(void)
+/* Release boot-time stack frames before the event loop launches overlays. */
+static __attribute__((noinline)) void app_boot(void)
 {
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_INFO
     STACK_WatermarkInit();
@@ -107,6 +110,11 @@ void Main(void)
      * blank: the assets of a freshly flashed firmware are written by UV Studio
      * once it runs. */
     FW_ASSETS_Init(MB_GetRunningSlot());
+#endif
+    DCS_Init();
+    EEPROM_InitCompatAssets();
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+    APP_RecoverOverlayConfig();
 #endif
 
     boot_counter_10ms = 250;   // 2.5 sec
@@ -158,15 +166,6 @@ void Main(void)
     BATTERY_GetReadings(false);
 
     BOOT_Mode_t  BootMode = BOOT_GetMode();
-
-#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
-    /* Settle a run cut by switching the radio off inside an app now, before a
-     * boot mode or the multiboot selector: its config is committed, and the
-     * app starts again at the end of the boot, unless a key or PTT is held
-     * (EXIT, or a boot mode). */
-    const bool    AppKeyHeld    = KEYBOARD_Poll() != KEY_INVALID || GPIO_IsPttPressed();
-    const uint8_t AppResumeSlot = APP_ResumeOverlay();
-#endif
 
 #ifdef ENABLE_FEAT_F4HWN_MULTIBOOT
     /* Run before the welcome screen and the normal application UI. EXIT from
@@ -361,30 +360,23 @@ void Main(void)
         }
     #endif
 
-#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
-    // Back into the overlay app the radio was switched off in. Not on a new
-    // firmware whose assets are not written yet: UV Studio, which writes them
-    // right after the flash, waits for the main loop to answer it, and the
-    // app would draw blank text.
-    if (AppResumeSlot < APP_SLOT_COUNT && !AppKeyHeld && !gReducedService
-#ifdef ENABLE_FEAT_F4HWN_FW_ASSETS
-        && FW_ASSETS_IsValid()
-#endif
-       )
-    {
-        // From the Apps menu, as if launched there: its EXIT comes back to it
-        APP_MenuOpen(AppResumeSlot);
-        gUpdateStatus  = true;
-        gUpdateDisplay = true;
-    }
-#endif
+}
 
+void Main(void)
+{
+    app_boot();
     while (true) {
         APP_Update();
 
         if (gNextTimeslice) {
 
             APP_TimeSlice10ms();
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+            if (gAppMenuRequested) {
+                gAppMenuRequested = false;
+                APP_MenuOpen(0xFFu);
+            }
+#endif
 
             if (gNextTimeslice_500ms) {
                 APP_TimeSlice500ms();

@@ -35,7 +35,7 @@
 #ifndef APPS_APP_API_H
 #define APPS_APP_API_H
 
-#include <stddef.h>   /* offsetof */
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -45,36 +45,24 @@
  *   2  ticks_ms, rand32, asset_read (+ app_header_t asset_size / asset_crc),
  *      idivmod, uidivmod (the resident division helpers), Labs system info,
  *      current and minimum-since-boot free stack/RAM margin
- *   3  append_i32 / append_u32 (resident decimal formatters), af_capture_open /
- *      sample / close (RX audio on PA4), cycles_48mhz, draw_frequency,
- *      handoff / handoff_read, tx_prepare; the Labs system information slots
- *      become part of the layout in every build, so level 3 services have one
- *      offset; serial_read / serial_write / serial_ctl (the USB-C serial
- *      port, K-plug reserved; APP_CAP_SERIAL); blit_page, lcd_feed,
- *      viewer_update (the LCD without the K5Viewer side effect), vfo_stage
- *      (deferred update of the current VFO)
- *   4  mr: memory-channel query, scan-list name and deferred selection;
- *      tx_power (the PA setting of the app's own transmissions);
- *      gps_position: fresh position supplied by a connected K5Viewer host */
+ *   3  official F4HWN v6.3.0 services: number formatting, direct RX-audio
+ *      capture, 48 MHz timing, frequency drawing, app hand-off, quiet TX
+ *      preparation, USB serial, paced LCD output and deferred VFO staging.
+ *
+ *   4  official F4HWN v7 services: memory-channel query/list/staging,
+ *      application TX power and fresh K5Viewer GPS position.
+ *
+ * GOGUFW-specific services are capability-gated extensions outside the
+ * official table. They do not consume private API-level numbers. */
 #define APP_ABI_MAJOR  1u
 #define APP_API_LEVEL  4u
 
-/* App name length in app_header_t, the name handoff() takes (API level 3). */
 #define APP_NAME_LEN    16
-
-/* Largest message handoff() carries from one app to the next (API level 3):
- * raw bytes, not NUL-terminated.  32 covers a position, a symbol and a short
- * ID.  It can be raised in a later release (one byte of resident RAM, i.e. of
- * stack margin, per byte; len stays uint8_t, 255 at most); an older firmware
- * then clamps, so receivers must check the length handoff_read() returns.  It
- * must never be lowered. */
 #define APP_HANDOFF_MAX 32u
 
 /* Minimum API level of an app that ships read-only assets (pack_app.py). */
 #define APP_API_ASSETS 2u
-/* Minimum API level for the memory-channel service. */
 #define APP_API_MEMORY 4u
-/* Minimum API level for the live K5Viewer GPS service. */
 #define APP_API_GPS    4u
 
 /* KEY codes mirrored from driver/keyboard.h (enum KEY_Code_e). Kept in sync by
@@ -104,11 +92,28 @@ enum {
     APP_KEY_WAKE    = 0xFE, /* virtual: saver dismissed, redraw without action */
 };
 
+enum {
+    APP_TEXT_START,
+    APP_TEXT_SHORT,
+    APP_TEXT_LONG,
+    APP_TEXT_TICK_50MS,
+};
+
+enum {
+    APP_CHAIN_NONE      = 0,
+    APP_CHAIN_APRS_EDIT = 1,
+    APP_CHAIN_APRS_TX   = 2,
+    APP_CHAIN_FM_VFO    = 3,
+    APP_CHAIN_FM_MEMORY = 4,
+};
+
+/* launch_shortcut() context used only for an app-to-app hand-off. */
+#define APP_LAUNCH_FROM_APRS_TX 0x80u
+
 /* The framebuffer is the resident gFrameBuffer[FRAME_LINES][128]; the app draws
  * into it and calls a blit_* to push it to the LCD. */
 typedef uint8_t (*app_fb_t)[128];
 
-/* Signed centi-arcseconds: 360000 units per degree. */
 typedef struct {
     int32_t lat_cas;
     int32_t lon_cas;
@@ -153,21 +158,19 @@ typedef struct {
     char     name[16]; /* fixed-width wire field; NUL termination is not required */
 } app_beam_channel_t;
 
-/* Minimal memory-channel view used by the API level 4 service. */
 typedef struct {
-    uint32_t rx_frequency; /* 10 Hz units */
-    char     name[11];     /* at most 10 characters plus NUL */
+    uint32_t rx_frequency;
+    char     name[11];
 } app_mr_channel_t;
 
 _Static_assert(offsetof(app_mr_channel_t, name) == 4u &&
                sizeof(app_mr_channel_t) == 16u,
                "memory-channel ABI layout changed");
 
-/* Memory-channel service operations and results (API level 4). */
 enum {
-    APP_MR_READ      = 0, /* index is a memory, out is app_mr_channel_t * or NULL   */
-    APP_MR_LIST_NAME = 1, /* index is 1..APP_MR_LISTS, out is char[5] or NULL       */
-    APP_MR_STAGE     = 2, /* index is a memory, out is ignored                       */
+    APP_MR_READ      = 0,
+    APP_MR_LIST_NAME = 1,
+    APP_MR_STAGE     = 2,
 };
 #define APP_MR_LISTS 24u
 #define APP_MR_COUNT 1024u
@@ -186,26 +189,10 @@ enum {
 /* CRITICAL PERSISTENCE RULE
  *
  * The app executes from the RAM buffer also used as PY25Q16's sector cache.
- * Therefore no API callback may erase or write the main array of the external
- * flash while app_main() is running: a read-modify-write would overwrite the
- * executing app.  Services such as cfg_save, fm_commit and beam_save must only
- * stage resident RAM state; APP_LaunchOverlay commits it after app_main()
- * returns.
- *
- * RESUME: the radio has no soft power-off, so it may be switched off while an
- * app runs. The loader logs the running app and each config cfg_save stages
- * in a PY25Q16 security register, which is written without the sector cache;
- * at the next power-on the app's last config is committed and the app is
- * started again (any key held at power-on skips the restart). Only what
- * cfg_save staged survives: call it whenever a setting changes, not only on
- * EXIT. Identical bytes cost nothing, and changes are logged at most every
- * 2 s (the last one is held until the app next polls get_key), so a change
- * made less than 2 s before the switch-off can be lost. The register is never
- * erased under a running app: a launch leaves at least 512 bytes for the run,
- * 25 logs of a 16-byte config, 4 of the largest proxy config (117 bytes).
- * Past that, the run's later changes are kept on EXIT only, and a switch-off
- * resumes on the last one logged. An app started by a hand-off reads the same
- * message again (handoff_read) after a resume. */
+ * Therefore no API callback may erase or write external flash while app_main()
+ * is running: a read-modify-write would overwrite the executing app.  Services
+ * such as cfg_save, fm_commit and beam_save must only stage resident RAM state;
+ * APP_LaunchOverlay commits it after app_main() returns. */
 
 typedef struct app_api {
     /* Fixed four-byte prefix; services remain naturally pointer-aligned. */
@@ -257,8 +244,7 @@ typedef struct app_api {
 
     /* ---- config persistence (deferred: staged now, committed on exit) ---- */
     void (*cfg_load)(uint8_t *buf, uint8_t len); /* read the app's saved config bytes      */
-    void (*cfg_save)(const uint8_t *buf, uint8_t len); /* stage bytes; resident commits after the app returns,
-                                                          or at power-on after a switch-off (see RESUME) */
+    void (*cfg_save)(const uint8_t *buf, uint8_t len); /* stage bytes; resident commits after the app returns */
 
     /* ---- battery + backlight ---- */
     void (*draw_battery)(void);      /* UI_DrawStatusBattery into the status line */
@@ -275,13 +261,13 @@ typedef struct app_api {
     void     (*tx_tone)(uint16_t hz);/* BK4819_TransmitTone prime (MCW tone)       */
     void     (*tx_mute)(bool on);    /* key the tone on(false)/off(true) via TxMute */
     void     (*tx_end)(void);        /* PA off + RADIO_SetupRegisters (back to RX) */
-    void     (*tx_carrier)(bool on); /* gate the PA on/off (beacon A1A carrier keying)  */
+    void     (*tx_carrier)(bool on); /* gate the PA on/off (beacon CARR carrier keying) */
     uint32_t (*tx_freq)(void);       /* current TX VFO frequency (x10 Hz)          */
-    void     (*boot_callsign)(char *buf, uint8_t len); /* sanitised callsign from the boot message */
+    void     (*boot_callsign)(char *buf, uint8_t len); /* CllSgn first, sanitised boot-message fallback */
     void     (*print_string)(const char *s, uint8_t start, uint8_t end,
                              uint8_t line, uint8_t width);   /* UI_PrintString (big font) */
 
-    /* ---- broadcast FM (BK1080), sovereign: no BK4819 dual-watch ---- */
+    /* ---- broadcast FM (BK1080) ---- */
     void     (*fm_enter)(uint16_t freq, uint8_t band);  /* BK1080_Init + antenna filter + audio on */
     void     (*fm_exit)(void);                          /* audio off + BK1080_Init0 + restore filter */
     void     (*fm_set_freq)(uint16_t freq, uint8_t band);/* BK1080_SetFrequency (freq in 0.1 MHz) */
@@ -339,14 +325,7 @@ typedef struct app_api {
     uint64_t (*idivmod)(int32_t n, int32_t d);
     uint64_t (*uidivmod)(uint32_t n, uint32_t d);
 
-    /* ---- API level 2: zero-code Labs system information ----
-     * Valid only with APP_CAP_SYSINFO (the loader sets them only with
-     * ENABLE_FEAT_F4HWN_OVERLAY_INFO, NULL otherwise).  The fields themselves
-     * are in the layout of every build, not under that #ifdef: apps are built
-     * apart from the firmware and mostly without the define, so an #ifdef here
-     * would put every later service at one offset in the app (276) and another
-     * in a Labs firmware (328), and the app would call the wrong address.
-     * Costs nothing in Labs, the only edition with overlay apps. */
+    /* ---- API level 2: zero-code Labs system information ---- */
     const char *sys_edition;
     const char *sys_version;
     const char *sys_build_date;
@@ -363,186 +342,35 @@ typedef struct app_api {
     uint32_t (*sys_stack_free_now)(void);
     uint32_t (*sys_stack_free_min)(void);
 
-    /* ---- API level 3: number formatting ---- */
-    /* Signed decimal of v at dst, no leading zeros, '-' when negative, over the
-     * whole int32 range. Not NUL-terminated: returns the end, so calls chain
-     * as o = append_i32(o, v). Writes at most 11 characters. */
+    /* ---- official F4HWN API level 3 (v6.3.0; offsets 328..395) ---- */
     char *(*append_i32)(char *dst, int32_t v);
-
-    /* ---- API level 3: RX audio capture on PA4 ----
-     * The RX audio reaches PA4 (the voice DAC pin), AC-coupled: open snapshots
-     * GPIOA_MODER, RCC_APBENR1, DAC_CR, DAC_DHR12R1, ADC_SQR3 and ADC_SMPR3,
-     * holds PA4 at mid-scale with the MCU DAC (channel 1, output buffer off)
-     * and selects ADC channel 4 with the battery channel's sample time. While
-     * the capture is open, battery_sample() switches the ADC to the battery
-     * and back by itself. close restores all six registers; the loader also
-     * closes a capture the app left open. open and close may be repeated. */
     void     (*af_capture_open)(void);
-    uint16_t (*af_capture_sample)(void);   /* one bounded 12-bit conversion  */
+    uint16_t (*af_capture_sample)(void);
     void     (*af_capture_close)(void);
-
-    /* Per-application-run count of 48 MHz core cycles: the 10 ms tick and the
-     * SysTick phase, read race-free. It wraps every ~89.5 s; its origin is
-     * deliberately rebased before entry so the first wrap occurs ~10 s after
-     * launch and exposes unsafe direct comparisons early. Never order readings
-     * with < or >. Use app_cycles_before() / app_cycles_reached() for deadlines
-     * less than 2^31 cycles (~44.7 s) away, or unsigned subtraction to measure
-     * an elapsed interval shorter than one full wrap. */
     uint32_t (*cycles_48mhz)(void);
-
-    /* ---- API level 3: the frequency as the main screen draws it ----
-     * f in 10 Hz units, from column x. Below 1 GHz: the big digits up to the
-     * kHz ("144.800") on lines line and line + 1, the last two digits in the
-     * small font on line + 1 right after them (big digits 13 px, the point
-     * 3 px: 95 px in all). From 1 GHz: the whole string in the normal font on
-     * line (80 px). Nothing clips, so x is held at 33 at most. */
     void (*draw_frequency)(uint32_t f_10hz, uint8_t x, uint8_t line);
-
-    /* Unsigned decimal of u at dst, no leading zeros, over the whole uint32
-     * range. Not NUL-terminated: returns the end. Writes at most 10 chars. */
     char *(*append_u32)(char *dst, uint32_t u);
-
-    /* ---- API level 3: hand-off to another app ----
-     * Only one app runs at a time, so an app asks the loader to launch the
-     * next one after it returns.  handoff() names the installed app to launch
-     * and stages up to APP_HANDOFF_MAX bytes for it, in RAM only.  name is a
-     * C string, e.g. handoff("APRS TX", ...), compared with the header name
-     * over APP_NAME_LEN bytes at most.  The calling app then returns as usual:
-     * the loader commits its config, waits for every key to be released, then
-     * launches the target instead of going back to the menu, and the target's
-     * APP_FLAG_EXIT_TO_MAIN decides where the chain ends.  true means a
-     * compatible target (valid header, this firmware's overlay VMA) was found
-     * and the launch is scheduled, not that it will succeed: a CRC failure is
-     * reported by the menu under the target's name.  The last call wins: no
-     * compatible app with that name returns false and leaves nothing pending,
-     * which also cancels an earlier call.  Copies min(len, APP_HANDOFF_MAX)
-     * bytes from msg; a longer len is clamped.  len 0 (msg may then be NULL)
-     * is a hand-off without payload: the target still learns its sender.
-     * A chain that never ends is cut back to the menu: a long EXIT press
-     * between two apps, or 8 hand-offs in a row from apps that each ran less
-     * than 300 ms. */
     bool    (*handoff)(const char *name, const void *msg, uint8_t len);
-    /* The message handed to this app and its sender's name.  Returns -1 when
-     * the app was launched from the menu or a shortcut (buf and from are then
-     * untouched), else the message length (0 to APP_HANDOFF_MAX), of which
-     * min(length, max) bytes are copied into buf: a return above max means
-     * the message was cut.  buf may be NULL when max is 0.  from, unless NULL,
-     * receives the sender's name as a C string: give it char[APP_NAME_LEN + 1].
-     * Read once, -1 afterwards: call it at launch, before handoff(), which
-     * replaces the message. */
     int16_t (*handoff_read)(void *buf, uint8_t max, char *from);
-
-    /* tx_set_params without the FM waits and with PA_ENABLE left off, for a
-     * caller that keys the PA itself (tx_set_params leaves an unshaped
-     * carrier burst). On an older level 3 table, check api_size first. */
     void    (*tx_prepare)(void);
-
-    /* ---- API level 3: serial ports (APP_CAP_SERIAL) ----
-     * port: APP_SERIAL_USB, the USB-C CDC port (a PC or a phone in OTG: the
-     * radio is a USB device, never a host).  APP_SERIAL_KPLUG, the K-plug
-     * UART, is reserved and not implemented yet: serial_ctl returns 0 (no
-     * APP_SERIAL_OK), serial_read 0 and serial_write false.
-     * From the app's first serial call until it returns, the resident command
-     * parser and K5Viewer leave the USB port alone; when the app returns, the
-     * loader drops the bytes it left unread.
-     * serial_read copies up to len received bytes, returns their count (0 when
-     * nothing waits).  The port receives into a 256-byte ring: poll it before
-     * 256 bytes can arrive (a few ms while a host streams).  A lapped ring is
-     * reported by serial_ctl (APP_SERIAL_LOST) and read on from the newest
-     * byte.
-     * serial_write sends len bytes and returns once the host has taken them;
-     * false when no host has the port open (DTR clear) or the host did not
-     * take the data within 50 ms: the unsent rest is then dropped, and the
-     * next write starts clean.  It needs interrupts enabled (the transfer
-     * completes in the USB interrupt).
-     * serial_ctl returns the port state: APP_SERIAL_* bits, the events since
-     * the previous serial_ctl.  baud is for the K-plug, ignored for USB.
-     * Planned for the K-plug (3.3 V TTL, the programming cable's lines; RX
-     * shares its contact with a speaker-mic's PTT): a 256-byte DMA ring that
-     * cannot report a lap, writes at the baud rate unconditionally, the baud
-     * rate set by serial_ctl (0 = unchanged) and 38400 bauds restored when
-     * the app returns. */
     uint16_t (*serial_read)(uint8_t port, void *buf, uint16_t len);
     bool     (*serial_write)(uint8_t port, const void *buf, uint16_t len);
     uint8_t  (*serial_ctl)(uint8_t port, uint32_t baud);
-
-    /* ---- API level 3: the LCD without the K5Viewer side effect ----
-     * blit_page: one LCD page, 0 the status line, 1-7 a frame buffer line, 8
-     * the 7 of them (blit_status and blit_full are 0 and 8, but blit_full and
-     * blit_line also send a blocking K5Viewer frame).
-     * lcd_feed: the screen a few bytes at a time, for an app that sends it
-     * between its audio samples (a whole-screen blit, an 11 ms burst on the
-     * LCD SPI, is heard as a flutter while the speaker is on). 0 starts a
-     * frame; n > 0 sends its next n bytes (10.7 us each, 1048 in all: per
-     * page, 3 command bytes then 128 data bytes, from the status line), each
-     * one done before it returns. True while bytes remain. The status line
-     * and the frame buffer are read as the bytes go: change them only once a
-     * frame is out. Any blit may follow; lcd_feed(0) then starts over.
-     * viewer_update: a K5Viewer frame of the status line and the frame buffer,
-     * for an app that does not use blit_full; nothing when no viewer is
-     * connected. Blocking: short on USB, up to ~0.3 s for a full frame on the
-     * K-plug at 38400 bauds. */
     void     (*blit_page)(uint8_t page);
     bool     (*lcd_feed)(unsigned n);
     void     (*viewer_update)(void);
-
-    /* ---- API level 3: set the VFO on exit (builds with the BEAM bridge) ----
-     * Stage a VFO setting: the loader applies it to the current VFO after
-     * app_main() returns (frequency, offset, codes, modulation, bandwidth,
-     * power, step), before it launches a hand-off target or returns to the
-     * main screen, where it then goes. The VFO is saved as a keypad entry
-     * saves it. One staging per run, shared with beam_save: false when one is
-     * already pending or the frequency is out of the radio's range. Only the
-     * frequency is checked: the other fields are taken as they are, as with
-     * beam_save, so start from beam_get and change what is needed. NULL on a
-     * build without the BEAM bridge. */
     bool     (*vfo_stage)(const app_beam_channel_t *ch);
 
-    /* ---- API level 4: memory channels and scan lists ----
-     * One append-only service keeps the resident API surface small:
-     *
-     * APP_MR_READ returns the channel's scan-list value (0 for none,
-     * 1..APP_MR_LISTS, or APP_MR_EVERY), or APP_MR_INVALID. If out is not
-     * NULL, it receives the RX frequency and NUL-terminated name.
-     *
-     * APP_MR_LIST_NAME returns the trimmed name length (0..4), or
-     * APP_MR_INVALID for an invalid list. If out is not NULL, char[5] receives
-     * the NUL-terminated name.
-     *
-     * APP_MR_STAGE returns 0 after staging a valid memory for selection when
-     * app_main() returns, a negative APP_MR_* result otherwise. It writes no
-     * flash while the overlay executes and makes the Apps menu return to the
-     * main screen. Only one selection can be staged per run. */
+    /* ---- official API level 4 ---- */
     int      (*mr)(uint8_t op, uint16_t index, void *out);
-
-    /* ---- API level 4: TX power of the app's own transmissions ----
-     * level 0 (USER) to 7 (HIGH) recomputes the TX VFO's PA setting from the
-     * calibration tables; the next tx_set_params or tx_prepare keys it. The
-     * VFO keeps its own power, recomputed when app_main() returns. Any other
-     * level changes nothing. Returns the VFO's own power level. */
     uint8_t  (*tx_power)(uint8_t level);
-
-    /* ---- API level 4: live position from a connected K5Viewer host ----
-     * Returns false when no valid fix was received recently. Nothing is
-     * persisted: applications keep their own stored position as fallback. */
     bool     (*gps_position)(app_gps_position_t *out);
 
 } app_api_t;
 
-/* Serial ports and serial_ctl state bits (API level 3). */
-enum { APP_SERIAL_USB = 0, APP_SERIAL_KPLUG = 1 };
-#define APP_SERIAL_OK      0x01u  /* the port exists in this build            */
-#define APP_SERIAL_HOST    0x02u  /* USB: a host has the port open (DTR)      */
-#define APP_SERIAL_LOST    0x04u  /* event: received bytes overwritten unread */
-#define APP_SERIAL_TIMEOUT 0x08u  /* event: a write timed out, data dropped   */
-#define APP_SERIAL_ENUM    0x10u  /* event: USB (re-)enumerated by a host     */
-
-/* Unconditional, for the same reason: these offsets are what the apps and
- * the firmware must agree on, whatever the build options. */
 _Static_assert(offsetof(app_api_t, sys_edition) == 276u &&
-               offsetof(app_api_t, append_i32) == 328u,
-               "the level 2 API prefix must stay 328 bytes");
-_Static_assert(offsetof(app_api_t, handoff) == 356u &&
+               offsetof(app_api_t, append_i32) == 328u &&
+               offsetof(app_api_t, handoff) == 356u &&
                offsetof(app_api_t, tx_prepare) == 364u &&
                offsetof(app_api_t, serial_read) == 368u &&
                offsetof(app_api_t, blit_page) == 380u &&
@@ -551,10 +379,111 @@ _Static_assert(offsetof(app_api_t, handoff) == 356u &&
                offsetof(app_api_t, tx_power) == 400u &&
                offsetof(app_api_t, gps_position) == 404u &&
                sizeof(app_api_t) == 408u,
-               "app_api_t is append-only: every edition shares this layout");
+               "official F4HWN append-only API layout changed");
 
-/* Wrap-safe modular ordering for deadlines less than half a cycle-counter
- * period away (~44.7 s at 48 MHz). Unused helpers emit no application code. */
+/* GOGUFW services deliberately live outside app_api_t.  APP_GoguApi() discovers
+ * this table through asset_read's otherwise-invalid 0xffff offset, so future
+ * official API levels remain free to append fields after byte 408. */
+#define APP_GOGU_API_MAGIC 0x55474F47u /* "GOGU" little-endian */
+#define APP_GOGU_API_MAJOR 1u
+#define APP_GOGU_API_LEVEL 5u
+#define APP_GOGU_API_QUERY 0xFFFFu
+
+typedef struct gogu_api {
+    uint32_t magic;
+    uint8_t  major;
+    uint8_t  level;
+    uint16_t size;
+
+    uint8_t (*launch_shortcut)(void);
+    void (*print_small_y)(const char *text, uint8_t x, uint8_t y, bool inverted);
+    void (*radio_service)(void);
+    uint16_t (*search_default_channel)(void);
+    bool (*search_channel_info)(uint16_t channel, char *name, uint8_t name_size);
+    bool (*search_save)(uint32_t frequency, uint16_t tone,
+                        uint8_t tone_type, bool single_frequency, uint16_t channel);
+
+    /* Temporary private RF target.
+     * Builds a non-persistent FM VFO at frequency (x10 Hz). The loader restores
+     * the user's selected Full Watch/A/B target when the app returns. */
+    void (*radio_tune)(uint32_t frequency);
+
+    /* Legacy numeric deferred app-to-app chaining.
+     * The request is acted on only after the current overlay has returned and
+     * its staged configuration has been committed. */
+    void (*chain_app)(uint8_t target);
+
+    /* Private RF target with explicit output power.
+     * Power is APP_RADIO_POWER_LOW1..HIGH. Like radio_tune(), the user's VFO
+     * is restored automatically when the app returns. */
+    void (*radio_tune_power)(uint32_t frequency, uint8_t power);
+
+    /* Shared APRS profile radio target.
+     * Tunes the private app VFO to APRS TX's persistent profile frequency and
+     * output power, falling back to 144.800 MHz/HIGH if it is invalid. */
+    void (*radio_tune_aprs)(void);
+
+    /* GOGUFW Broadcast-FM extensions.
+     * Name writes are staged in resident RAM and committed only after the
+     * overlay returns, because the app executes from the flash cache buffer. */
+    uint8_t (*fm_rssi_raw)(void);
+    void (*fm_name_load)(uint8_t channel, char *name, uint8_t len);
+    void (*fm_name_save)(uint8_t channel, const char *name, uint8_t len);
+    void (*fm_names_erase)(void);
+    void (*fm_live_rssi)(bool *enabled, bool write);
+    void (*draw_header)(const char *title, const char *badge);
+    void (*draw_dotted)(uint8_t y);
+    void (*draw_footer)(const char *left, const char *center, const char *right);
+    void (*draw_text_editor)(const char *title, const char *text, uint8_t max_len,
+                             const char *primary_action, const char *mode,
+                             bool multiline, const char *footer_center);
+
+    /* Resident-channel priority while Broadcast FM runs.
+     * Returns true while main-channel RX owns the audio/display, including the
+     * same five-second post-RX hold used by the former resident FM screen. */
+    bool (*fm_radio_service)(uint16_t fm_freq, uint8_t fm_band, bool fm_scanning);
+
+    /* API level 2: lets overlay editors use the resident text-editor caret
+     * without changing the level-1 draw_text_editor signature. */
+    void (*set_text_editor_cursor)(uint8_t cursor);
+    /* Runs the same insertion editor as resident screens. The return value is
+     * cursor in bits 0..7 and input mode in bits 8..15. */
+    uint16_t (*text_editor)(char *text, uint8_t max_len, uint8_t key, uint8_t action);
+
+    /* API level 3: normal analog voice PTT for split-frequency overlays. */
+    bool (*voice_tx)(bool on);
+
+    /* API level 4: resident F/key-lock state for modal overlays. Action 0
+     * queries, 1 hides F, 2 toggles F and 3 toggles the persistent lock.
+     * State-changing actions redraw the complete resident status bar. */
+    uint8_t (*key_state)(uint8_t action);
+
+    /* API level 5: non-persistent AM receive target at frequency (x10 Hz).
+     * The selected resident VFO is restored when the overlay returns. */
+    void (*radio_tune_am)(uint32_t frequency);
+
+} gogu_api_t;
+
+_Static_assert(sizeof(gogu_api_t) == 108u,
+               "GOGUFW extension ABI changed");
+
+static inline const gogu_api_t *APP_GoguApi(const app_api_t *api)
+{
+    const gogu_api_t *gogu = NULL;
+    /* APP_CAP_GOGU_EXT made the loader validate this provider before launch;
+     * keep the app-side discovery tiny enough for the 4 KiB overlay. */
+    if (api->asset_read(APP_GOGU_API_QUERY, &gogu, sizeof(gogu)) != sizeof(gogu))
+        return NULL;
+    return gogu;
+}
+
+enum { APP_SERIAL_USB = 0, APP_SERIAL_KPLUG = 1 };
+#define APP_SERIAL_OK      0x01u
+#define APP_SERIAL_HOST    0x02u
+#define APP_SERIAL_LOST    0x04u
+#define APP_SERIAL_TIMEOUT 0x08u
+#define APP_SERIAL_ENUM    0x10u
+
 static inline bool app_cycles_before(uint32_t now, uint32_t deadline)
 {
     return (int32_t)(now - deadline) < 0;
@@ -567,6 +496,16 @@ static inline bool app_cycles_reached(uint32_t now, uint32_t deadline)
 
 /* BK4819 AF modes for set_af (mirror driver/bk4819.h values). */
 enum { APP_AF_MUTE = 0, APP_AF_FM = 1, APP_AF_AM = 7 };
+
+enum {
+    APP_RADIO_POWER_LOW1 = 0,
+    APP_RADIO_POWER_LOW2,
+    APP_RADIO_POWER_LOW3,
+    APP_RADIO_POWER_LOW4,
+    APP_RADIO_POWER_LOW5,
+    APP_RADIO_POWER_MID,
+    APP_RADIO_POWER_HIGH
+};
 
 /* Register ids the apps use (mirror driver/bk4819-regs.h). */
 enum { APP_BK_REG_13 = 0x13 };

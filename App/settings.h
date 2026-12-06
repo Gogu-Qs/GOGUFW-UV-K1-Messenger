@@ -136,7 +136,15 @@ enum ACTION_OPT_t {
     ACTION_OPT_BEACON         = 23,
     ACTION_OPT_TONECALL       = 24,
 
-    ACTION_OPT_LEN            = 25
+    /* GOGUFW additions. Append-only: these values are persisted in EEPROM. */
+    ACTION_OPT_MESSENGER      = 25,
+    ACTION_OPT_HEARD          = 26,
+    ACTION_OPT_CALLTX         = 27,
+    ACTION_OPT_RF_LOG_LITE    = 28,
+    ACTION_OPT_REGA_ALARM     = 29,
+    ACTION_OPT_REGA_TEST      = 30,
+
+    ACTION_OPT_LEN            = 31
 };
 
 #ifdef ENABLE_VOICE

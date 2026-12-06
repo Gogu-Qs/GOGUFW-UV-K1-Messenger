@@ -33,6 +33,7 @@
 #include "driver/bk4819.h"
 #include "driver/crc.h"
 #include "driver/eeprom.h"
+#include "dcs.h"
 #include "driver/gpio.h"
 
 #if defined(ENABLE_UART)
@@ -364,7 +365,10 @@ static void SendVersion(uint32_t Port)
     Reply.Data.Padding[0] = Reply.Data.Padding[1] = 0;
     Reply.Header.ID = 0x0515;
     Reply.Header.Size = sizeof(Reply.Data);
-    strncpy(Reply.Data.Version, Version, sizeof(Reply.Data.Version));
+    /* UV Studio selects the v7 Fusion capability probe from the canonical
+     * host identity. Keep GOGUFW branding on the radio, while speaking the
+     * exact upstream platform identity over the programming protocol. */
+    strncpy(Reply.Data.Version, "F4HWN v7.0.0", sizeof(Reply.Data.Version));
     Reply.Data.bHasCustomAesKey = bHasCustomAesKey;
     Reply.Data.bIsInLockScreen = bIsInLockScreen;
     Reply.Data.Challenge[0] = gChallenge[0];
@@ -1240,6 +1244,8 @@ void UART_HandleCommand(uint32_t Port)
             {
                 // Redraw everything with the new fonts and texts.
                 FW_ASSETS_Init(slot);
+                DCS_Init();
+                EEPROM_InitCompatAssets();
                 status = FW_ASSETS_IsValid()
                        ? MB_OK
                        : MB_AssetValidate(slot, FW_ASSETS_BuildId(), FW_ASSETS_PayloadSize(), NULL);

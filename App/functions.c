@@ -36,6 +36,9 @@
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
     #include "app/rxtx_log.h"
 #endif
+#ifdef ENABLE_GOGUFW_RF_LOG_LITE
+    #include "app/rf_log.h"
+#endif
 #include "misc.h"
 #include "radio.h"
 #include "settings.h"
@@ -187,7 +190,7 @@ void FUNCTION_Transmit()
     }
 #endif
 
-#ifdef ENABLE_FEAT_F4HWN
+#if defined(ENABLE_FEAT_F4HWN) && !defined(ENABLE_GOGUFW_SCRAMBLER)
     BK4819_DisableScramble();
 #else
     if (gCurrentVfo->SCRAMBLING_TYPE > 0 && gSetting_ScrambleEnable)
@@ -208,7 +211,7 @@ void FUNCTION_Select(FUNCTION_Type_t Function)
     const FUNCTION_Type_t PreviousFunction = gCurrentFunction;
     const bool bWasPowerSave = PreviousFunction == FUNCTION_POWER_SAVE;
 
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+#if defined(ENABLE_FEAT_F4HWN_RXTX_LOG) || defined(ENABLE_GOGUFW_RF_LOG_LITE)
     const bool previousWasActive =
         PreviousFunction == FUNCTION_TRANSMIT ||
         PreviousFunction == FUNCTION_MONITOR ||
@@ -223,14 +226,22 @@ void FUNCTION_Select(FUNCTION_Type_t Function)
     if (previousWasActive &&
         (!nextIsActive ||
          (previousWasTx != nextIsTx)))
+    #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
         RXTX_LOG_EndActive();
+    #else
+        GOGU_RFLOG_EndActive();
+    #endif
 #endif
 
     gCurrentFunction = Function;
 
-#ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
+#if defined(ENABLE_FEAT_F4HWN_RXTX_LOG) || defined(ENABLE_GOGUFW_RF_LOG_LITE)
     if (nextIsActive && !nextIsTx && (!previousWasActive || previousWasTx))
+    #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
         RXTX_LOG_BeginRx(gRxVfo, Function);
+    #else
+        GOGU_RFLOG_BeginRx(gRxVfo, Function);
+    #endif
 #endif
 
     if (bWasPowerSave && Function != FUNCTION_POWER_SAVE) {

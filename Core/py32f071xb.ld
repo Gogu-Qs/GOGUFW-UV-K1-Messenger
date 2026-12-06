@@ -125,7 +125,8 @@ SECTIONS
     __fw_assets_start = .;
     *(.fw_assets)
     *(.fw_assets.*)
-    __fw_assets_end = .;
+    . = ALIGN(4);
+    __fw_assets_data_end = .;
   } >FW_ASSETS
 
   .ARM.extab   : { *(.ARM.extab* .gnu.linkonce.armextab.*) } >FLASH
@@ -175,8 +176,8 @@ SECTIONS
     _edata = .;        /* define a global symbol at data end */
   } >RAM AT> FLASH
 
-  /* CherryUSB state is zero-initialized RAM. Keep it out of the FLASH load
-     image and include it in the range cleared by the startup BSS loop. */
+  /* CherryUSB state and small resident caches fit before the fixed overlay.
+     Keep them in the range cleared by the startup BSS loop. */
   .noncacheable (NOLOAD) :
   {
     . = ALIGN(4);
@@ -188,8 +189,8 @@ SECTIONS
   } >RAM
 
   /* Optional multiboot overlay. The restore stub is linked at the same RAM
-     address as the 4 KiB PY25Q16 sector cache, but its load image remains in
-     FLASH and is copied into the cache only immediately before reflashing.
+     address as the 4 KiB PY25Q16 sector cache. Its load image is appended
+     to the asset payload and copied into the cache before reflashing.
 
      The VMA is PINNED to a fixed RAM address (ORIGIN + 0x280) so a single
      overlay-app blob runs on EVERY preset: without pinning, the sector-cache
@@ -199,7 +200,7 @@ SECTIONS
      loudly (raise the anchor) if a preset ever needs more. */
   ASSERT((ADDR(.noncacheable) + SIZEOF(.noncacheable)) <= (ORIGIN(RAM) + 0x280),
          "RAM before the overlay exceeds the fixed 0x280 anchor - raise MB_OVERLAY_VMA")
-  OVERLAY (ORIGIN(RAM) + 0x280) : NOCROSSREFS AT (LOADADDR(.data) + SIZEOF(.data))
+  OVERLAY (ORIGIN(RAM) + 0x280) : NOCROSSREFS AT (__fw_assets_data_end)
   {
     .mb_ramfunc
     {
@@ -225,6 +226,9 @@ SECTIONS
   __mb_ramfunc_load_start = LOADADDR(.mb_ramfunc);
   __mb_ramfunc_size = SIZEOF(.mb_ramfunc);
   __mb_workspace_size = SIZEOF(.mb_workspace);
+  /* The restore stub is shipped directly after the ordinary asset payload.
+     It is build-ID/CRC protected as part of that same pack. */
+  __fw_assets_end = LOADADDR(.mb_ramfunc) + SIZEOF(.mb_ramfunc);
 
   ASSERT(__mb_ramfunc_size <= __mb_workspace_size,
          "Multiboot RAM stub does not fit in PY25Q16 sector-cache overlay")
@@ -236,13 +240,11 @@ SECTIONS
   ASSERT((__mb_ramfunc_size == 0) ||
          (LOADADDR(.mb_ramfunc) != ADDR(.mb_ramfunc)),
          "Multiboot RAM stub load and execution addresses must differ")
-  ASSERT((LOADADDR(.mb_ramfunc) + SIZEOF(.mb_ramfunc)) <=
-         (ORIGIN(FLASH) + LENGTH(FLASH)),
-         "FLASH overflowed by multiboot RAM-stub load image")
+  ASSERT(__fw_assets_end <= (ORIGIN(FW_ASSETS) + LENGTH(FW_ASSETS)),
+         "FW_ASSETS overflowed by multiboot RAM-stub load image")
 
-  /* .mb_ramfunc is the final section with a FLASH load image. The
-     noncacheable and workspace sections are NOLOAD storage in RAM only. */
-  _eflash_used = LOADADDR(.mb_ramfunc) + SIZEOF(.mb_ramfunc);
+  /* .data is the final section loaded from internal flash. */
+_eflash_used = LOADADDR(.data) + SIZEOF(.data);
   
   /* Uninitialized data section */
   . = ALIGN(4);

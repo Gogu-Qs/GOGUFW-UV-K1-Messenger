@@ -34,6 +34,10 @@ void     APP_TimeSlice500ms(void);
 bool     APP_IsScreenSaverDisplayed(void);
 void     APP_ModalBacklightTick(bool allowScreenSaver);
 void     APP_ModalScreenSaverExit(void);
+#ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+void     APP_ModalRadioService(void);
+void     APP_OverlayRadioService(void);
+#endif
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
 // Ends any priority swap; the swap state is rebuilt on the next watch cycle.
 void APP_FullWatchReset(void);

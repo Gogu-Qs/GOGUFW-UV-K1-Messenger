@@ -28,22 +28,25 @@
 #include "driver/system.h"
 #include "scheduler.h"
 #include "ui/helper.h"
+#include "ui/status.h"
 #ifdef ENABLE_FEAT_F4HWN_K5VIEWER
 #include "k5viewer.h"
 #endif
 
-/* "F4HWN APPS" banner and the same thin separator used by the multiboot
- * selector.  Bit 3 leaves room for the selected-row capsule's top edge. */
-static void app_status_bar(void)
+/* Standard GoGuFW chrome used by Messenger, Heard and the other GoGu screens. */
+static void app_status_bar(uint8_t selected, uint8_t total)
 {
-    char text[UI_TEXT_SIZE];
-
-    UI_StatusClear();
-    UI_LoadText(text, sizeof(text), UI_TEXT_APP_TITLE);
-    GUI_DisplaySmallestInverse(text, 44, 0, true, true, 84);
-
-    for (uint8_t x = 2u; x < LCD_WIDTH - 2u; x++)
-        gFrameBuffer[0][x] |= 0x08u;
+    char counter[6];
+    const uint8_t n = total ? (uint8_t)(selected + 1u) : 0u;
+    counter[0] = (char)('0' + n / 10u);
+    counter[1] = (char)('0' + n % 10u);
+    counter[2] = '/';
+    counter[3] = (char)('0' + total / 10u);
+    counter[4] = (char)('0' + total % 10u);
+    counter[5] = '\0';
+    UI_DisplayStatus();
+    UI_GOGU_DrawHeader("GOGUFW APPS", counter);
+    UI_GOGU_DrawDottedSeparator(UI_GOGU_TOP_SEPARATOR_Y);
 }
 
 /* Fixed selection capsule around the primary information (the app name).
@@ -52,15 +55,10 @@ static void app_status_bar(void)
 #define APP_NAME_BOX_END   102u
 #define APP_NAME_TEXT_X    21u
 
-static void app_invert_name(uint8_t line)
+static void app_invert_name(uint8_t y)
 {
-    gFrameBuffer[line][APP_NAME_BOX_START] ^= 0x7Fu;
-    for (uint8_t x = APP_NAME_BOX_START + 1u; x < APP_NAME_BOX_END; x++)
-    {
-        gFrameBuffer[line][x]      ^= 0xFFu;
-        gFrameBuffer[line - 1u][x] ^= 0x80u;
-    }
-    gFrameBuffer[line][APP_NAME_BOX_END] ^= 0x7Fu;
+    UI_GOGU_InvertArea(APP_NAME_BOX_START, APP_NAME_BOX_END,
+                       y > 0u ? (uint8_t)(y - 1u) : y, 9u);
 }
 
 /* UP / DOWN repeat while held: 10 ms units before the first repeat and between
@@ -72,6 +70,7 @@ static void app_invert_name(uint8_t line)
  * UP and DOWN held past the repeat delay are returned without waiting for the
  * release, again and again: a held key scrolls the list. The release that ends
  * such a hold returns nothing. */
+__attribute__((noinline))
 static KEY_Code_t app_get_key(uint32_t *pressed_at)
 {
     static bool held;   /* the last key was returned by the repeat delay */
@@ -92,6 +91,7 @@ static KEY_Code_t app_get_key(uint32_t *pressed_at)
             return KEY_INVALID;
 #endif
         APP_ModalBacklightTick(true);
+        APP_ModalRadioService();
 
         if (APP_IsScreenSaverDisplayed())
         {
@@ -127,6 +127,7 @@ static KEY_Code_t app_get_key(uint32_t *pressed_at)
                 {
                     SYSTEM_DelayMs(10);
                     APP_ModalBacklightTick(false);
+                    APP_ModalRadioService();
                     if (wait && --wait == 0u)
                     {
                         held = true;
@@ -142,17 +143,6 @@ static KEY_Code_t app_get_key(uint32_t *pressed_at)
             held = false;
         SYSTEM_DelayMs(10);
     }
-}
-
-static void app_copy(char *dst, uint8_t cap, const char *src, uint8_t src_cap)
-{
-    uint8_t n = 0;
-    while (n + 1u < cap && n < src_cap && src[n])
-    {
-        dst[n] = src[n];
-        n++;
-    }
-    dst[n] = '\0';
 }
 
 /* Display the code payload rounded up to 0.1 KiB, so the compact value never
@@ -202,9 +192,10 @@ static UI_Text_t app_err_text(const app_header_t *header, uint8_t rc)
  * an incompatible app would silently "do nothing" when selected. */
 static void app_show_error(const app_header_t *header, uint8_t rc)
 {
-    char nm[19];
+    char nm[APP_NAME_LEN + 1u];
     char text[UI_TEXT_SIZE];
-    app_copy(nm, sizeof(nm), header->name, APP_NAME_LEN);
+    memcpy(nm, header->name, APP_NAME_LEN);
+    nm[APP_NAME_LEN] = '\0';
 
     UI_DisplayClear();
     UI_StatusClear();
@@ -221,8 +212,8 @@ static void app_show_error(const app_header_t *header, uint8_t rc)
     app_get_key(NULL);   /* blocking: dismiss on any key */
 }
 
-/* Five visible apps; line 0 holds the separator and line 6 the key hints. */
-#define APP_MENU_ROWS 5u
+/* Four content rows between the GoGuFW header and footer separators. */
+#define APP_MENU_ROWS 4u
 #define APP_MENU_SLOT_COUNT APP_SLOT_COUNT
 #define APP_MENU_DIGIT_TIMEOUT 100u  /* 10 ms ticks: one second */
 
@@ -255,7 +246,71 @@ static uint8_t app_find_slot(const uint8_t slots[APP_MENU_SLOT_COUNT],
     return count;
 }
 
-void APP_MenuOpen(uint8_t run_slot)
+bool gAppMenuRequested;
+
+static void app_draw_menu(const uint8_t *installed_slots, uint8_t installed_count,
+                          uint8_t sel, uint8_t top, bool show_version)
+{
+    UI_DisplayClear();
+    app_status_bar(sel, installed_count);
+
+    if (installed_count == 0u)
+    {
+        char text[UI_TEXT_SIZE];
+        UI_LoadText(text, sizeof(text), UI_TEXT_NO_APPS);
+        UI_GOGU_PrintSmallAtY(text, 39u, 25u, false);
+    }
+    else
+    {
+        for (uint8_t index = top;
+             index < installed_count && (uint8_t)(index - top) < APP_MENU_ROWS;
+             index++)
+        {
+            const uint8_t slot = installed_slots[index];
+            const uint8_t visible_number = (uint8_t)(slot + 1u);
+            const uint8_t y = UI_GOGU_CONTENT_ROW_Y((uint8_t)(index - top));
+            char number[3];
+            char name[14];
+            char size[6];
+
+            number[0] = (char)('0' + visible_number / 10u);
+            number[1] = (char)('0' + visible_number % 10u);
+            number[2] = '\0';
+
+            UI_GOGU_PrintSmallAtY(number, 2u, y, false);
+            app_header_t hdr;
+            APP_SlotInfo(slot, &hdr);
+            memcpy(name, hdr.name, sizeof(name) - 1u);
+            name[sizeof(name) - 1u] = '\0';
+            if (show_version)
+            {   /* "v1.5": as wide as a size, so a long version is cut */
+                size[0] = 'v';
+                memcpy(size + 1, hdr.version, sizeof(size) - 2u);
+                size[sizeof(size) - 1u] = '\0';
+            }
+            else
+                app_format_size(size, hdr.code_size);
+            UI_GOGU_PrintSmallAtY(name, APP_NAME_TEXT_X, y, false);
+            GUI_DisplaySmallest(size,
+                                (uint8_t)(LCD_WIDTH - 2u - strlen(size) * 4u),
+                                (uint8_t)(y + 1u), false, true);
+
+            if (index == sel)
+                app_invert_name(y);
+        }
+    }
+
+    UI_GOGU_DrawFooter(installed_count > 0u ? "SELECT" : "", NULL, "EXIT");
+
+    ST7565_BlitStatusLine();
+    ST7565_BlitFullScreen();
+#ifdef ENABLE_FEAT_F4HWN_K5VIEWER
+    K5VIEWER_Update(false);
+#endif
+}
+
+__attribute__((noinline))
+static uint8_t app_select_slot(uint8_t run_slot)
 {
     APP_ModalScreenSaverExit();
     BACKLIGHT_TurnOn();
@@ -281,7 +336,9 @@ void APP_MenuOpen(uint8_t run_slot)
     if (run_slot < APP_SLOT_COUNT)
         selected_slot = run_slot;
     uint8_t sel = app_find_slot(installed_slots, installed_count, selected_slot);
-    bool run = sel < installed_count && selected_slot == run_slot;
+    APP_WaitKeyRelease();
+    if (sel < installed_count && selected_slot == run_slot)
+        return run_slot;
     if (sel >= installed_count)
         sel = 0u;
     uint8_t top = sel >= APP_MENU_ROWS ? (uint8_t)(sel - APP_MENU_ROWS + 1u) : 0u;
@@ -292,7 +349,6 @@ void APP_MenuOpen(uint8_t run_slot)
     static bool show_version = false;
     uint8_t digit = KEY_INVALID;
     uint32_t digit_tick = 0u;
-    APP_WaitKeyRelease();
 
     for (;;)
     {
@@ -324,80 +380,21 @@ void APP_MenuOpen(uint8_t run_slot)
         }
 
         uint32_t key_tick = 0u;
-        KEY_Code_t key = KEY_MENU;
-        /* Power-on resume: straight into the app, as MENU would; the menu is
-         * only drawn once the app has returned. */
-        if (run)
-            goto run_app;
 
-        UI_DisplayClear();
-        app_status_bar();   /* also wipes the VFO status line (DW, battery, ...) */
-
-        if (installed_count == 0u)
-        {
-            char text[UI_TEXT_SIZE];
-            UI_LoadText(text, sizeof(text), UI_TEXT_NO_APPS);
-            UI_PrintStringSmallNormal(text, 0, LCD_WIDTH - 1u, 3);
+        if (installed_count > 0u) {
+        /* Slide [top, top+APP_MENU_ROWS) so it contains the selected app. */
+        if (sel < top)
+            top = sel;
+        else if (sel >= (uint8_t)(top + APP_MENU_ROWS))
+            top = (uint8_t)(sel - APP_MENU_ROWS + 1u);
         }
-        else
-        {
-            /* Slide [top, top+APP_MENU_ROWS) so it contains the selected app. */
-            if (sel < top)
-                top = sel;
-            else if (sel >= (uint8_t)(top + APP_MENU_ROWS))
-                top = (uint8_t)(sel - APP_MENU_ROWS + 1u);
+        app_draw_menu(installed_slots, installed_count, sel, top, show_version);
 
-            for (uint8_t index = top;
-                 index < installed_count && (uint8_t)(index - top) < APP_MENU_ROWS;
-                 index++)
-            {
-                const uint8_t slot = installed_slots[index];
-                const uint8_t visible_number = (uint8_t)(slot + 1u);
-                const uint8_t fbLine = (uint8_t)(index - top + 1u);
-                char number[3];
-                char name[14];
-                char size[6];
-
-                number[0] = (char)('0' + visible_number / 10u);
-                number[1] = (char)('0' + visible_number % 10u);
-                number[2] = '\0';
-
-                UI_PrintStringSmallNormal(number, 2u, 0, fbLine);
-                app_header_t hdr;
-                APP_SlotInfo(slot, &hdr);
-                app_copy(name, sizeof(name), hdr.name, APP_NAME_LEN);
-                if (show_version)
-                {   /* "v1.5": as wide as a size, so a long version is cut */
-                    size[0] = 'v';
-                    app_copy(size + 1, sizeof(size) - 1u, hdr.version, APP_VERSION_LEN);
-                }
-                else
-                    app_format_size(size, hdr.code_size);
-                UI_PrintStringSmallNormal(name, APP_NAME_TEXT_X, 0, fbLine);
-                GUI_DisplaySmallest(size,
-                                    (uint8_t)(LCD_WIDTH - 2u - strlen(size) * 4u),
-                                    (uint8_t)(fbLine * 8u + 1u), false, true);
-
-                if (index == sel)
-                    app_invert_name(fbLine);
-            }
-        }
-
-        UI_DrawMenuKeyHints(installed_count > 0u ? "RUN" : "", "QUIT");
-
-        ST7565_BlitStatusLine();
-        ST7565_BlitFullScreen();
-#ifdef ENABLE_FEAT_F4HWN_K5VIEWER
-        K5VIEWER_Update(false);
-#endif
-
-        key = app_get_key(&key_tick);
-run_app:
-        run = false;
+        const KEY_Code_t key = app_get_key(&key_tick);
         if (key > KEY_9)
             digit = KEY_INVALID;
         if (key == KEY_EXIT)
-            return;
+            return 0xFFu;
 
         switch (key)
         {
@@ -445,21 +442,8 @@ run_app:
                 if (installed_count == 0u)
                     break;
 
-                const uint8_t rc = APP_LaunchOverlay(installed_slots[sel]);  /* runs until the app exits */
-                /* The last app of a hand-off chain, not always the selected one:
-                 * a target that failed is named, and the app that ended the
-                 * chain picks the screen to return to. */
-                app_header_t hdr;
-                APP_SlotInfo(gAppLastSlot, &hdr);
-                if (rc != APP_OK && rc != APP_CHAIN_ABORTED)
-                    app_show_error(&hdr, rc);               /* no longer silent */
-                APP_WaitKeyRelease();
-                /* Radio apps (BEAM, ...) hand back straight to the radio screen. */
-                if (rc == APP_OK && ((hdr.flags & APP_FLAG_EXIT_TO_MAIN) | gAppVfoExit)) {
-                    gAppVfoExit = false;
-                    return;
-                }
-                break;
+                selected_slot = installed_slots[sel];
+                return selected_slot;
             }
             default:
                 break;
@@ -467,6 +451,33 @@ run_app:
 
         if (installed_count > 0u)
             selected_slot = installed_slots[sel];
+    }
+}
+
+__attribute__((noinline))
+static bool app_return_to_main(uint8_t rc)
+{
+    /* The final app in a chain supplies the error name and exit flags. */
+    app_header_t hdr;
+    APP_SlotInfo(gAppLastSlot, &hdr);
+    if (rc != APP_OK && rc != APP_CHAIN_ABORTED)
+        app_show_error(&hdr, rc);
+    if (rc == APP_OK && ((hdr.flags & APP_FLAG_EXIT_TO_MAIN) || gAppVfoExit)) {
+        APP_WaitKeyRelease();
+        gAppVfoExit = false;
+        return true;
+    }
+    return false;
+}
+
+__attribute__((noinline))
+void APP_MenuOpen(uint8_t run_slot)
+{
+    uint8_t slot = app_select_slot(run_slot);
+    while (slot < APP_SLOT_COUNT) {
+        if (app_return_to_main(APP_LaunchOverlay(slot)))
+            return;
+        slot = app_select_slot(0xFFu);
     }
 }
 

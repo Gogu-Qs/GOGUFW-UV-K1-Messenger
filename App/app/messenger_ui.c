@@ -7,6 +7,8 @@
 #include "app/messenger_packet.h"
 #include "driver/st7565.h"
 #include "external/printf/printf.h"
+#include "font.h"
+#include "fw_assets.h"
 #include "ui/helper.h"
 #include "ui/main.h"
 #include "ui/ui.h"
@@ -147,6 +149,15 @@ static void msg_draw_small_at_y(const char *s, uint8_t x, uint8_t y, bool invert
         UI_GOGU_InvertBand(y > 0u ? (uint8_t)(y - 1u) : y, 9u);
 }
 
+/* UI_GOGU_PrintSmallAtY uses a six-pixel glyph followed by one blank column.
+ * Starting at 128 - 7*n therefore puts the last glyph column at x=126 and
+ * leaves exactly the requested one-pixel blank margin at x=127. */
+static uint8_t msg_small_right_x(const char *s)
+{
+    const uint8_t width = (uint8_t)(strlen(s) * (FONT_SMALL_WIDTH + 1u));
+    return width >= 128u ? 0u : (uint8_t)(128u - width);
+}
+
 static void print_line_y(const char *s, uint8_t y, bool sel)
 {
     char safe[19];
@@ -173,122 +184,24 @@ static void print_wrapped_small_y(const char *s, uint8_t y, uint8_t max_lines)
 }
 
 
-static void msg_draw_hline(uint8_t x0, uint8_t x1, uint8_t y, bool on)
-{
-    if (x1 > 127U) x1 = 127U;
-    for (uint8_t x = x0; x <= x1; x++) msg_set_pixel(x, y, on);
-}
-
-static void msg_draw_vline(uint8_t x, uint8_t y0, uint8_t y1, bool on)
-{
-    if (y1 > 63U) y1 = 63U;
-    for (uint8_t y = y0; y <= y1; y++) msg_set_pixel(x, y, on);
-}
-
-static void msg_draw_line(uint8_t x0, uint8_t y0, uint8_t x1, uint8_t y1, bool on)
-{
-    int dx = (x1 > x0) ? (int)(x1 - x0) : (int)(x0 - x1);
-    int sx = (x0 < x1) ? 1 : -1;
-    int dy = -((y1 > y0) ? (int)(y1 - y0) : (int)(y0 - y1));
-    int sy = (y0 < y1) ? 1 : -1;
-    int err = dx + dy;
-    int x = x0, y = y0;
-    while (1) {
-        msg_set_pixel((uint8_t)x, (uint8_t)y, on);
-        if (x == x1 && y == y1) break;
-        int e2 = 2 * err;
-        if (e2 >= dy) { err += dy; x += sx; }
-        if (e2 <= dx) { err += dx; y += sy; }
-    }
-}
-
-static void draw_icon_envelope(uint8_t x, uint8_t y)
-{
-    /* HOME icon: clean 30x18 envelope, centered in the right-side icon area. */
-    msg_draw_hline(x, (uint8_t)(x + 29U), y, true);
-    msg_draw_hline(x, (uint8_t)(x + 29U), (uint8_t)(y + 17U), true);
-    msg_draw_vline(x, y, (uint8_t)(y + 17U), true);
-    msg_draw_vline((uint8_t)(x + 29U), y, (uint8_t)(y + 17U), true);
-    msg_draw_line((uint8_t)(x + 1U), (uint8_t)(y + 2U), (uint8_t)(x + 14U), (uint8_t)(y + 10U), true);
-    msg_draw_line((uint8_t)(x + 28U), (uint8_t)(y + 2U), (uint8_t)(x + 15U), (uint8_t)(y + 10U), true);
-    msg_draw_line((uint8_t)(x + 1U), (uint8_t)(y + 16U), (uint8_t)(x + 11U), (uint8_t)(y + 9U), true);
-    msg_draw_line((uint8_t)(x + 28U), (uint8_t)(y + 16U), (uint8_t)(x + 18U), (uint8_t)(y + 9U), true);
-}
-
-static void draw_icon_pencil(uint8_t x, uint8_t y)
-{
-    /* HOME icon: clear diagonal pencil, 30x28.  Drawn as a thick slanted
-     * body with a visible point and a short baseline, matching the UI mockup. */
-    for (uint8_t i = 0; i < 20U; i++) {
-        uint8_t px = (uint8_t)(x + 4U + i);
-        uint8_t py = (uint8_t)(y + 23U - i);
-        msg_set_pixel(px, py, true);
-        msg_set_pixel((uint8_t)(px + 1U), py, true);
-        msg_set_pixel(px, (uint8_t)(py - 1U), true);
-        msg_set_pixel((uint8_t)(px + 1U), (uint8_t)(py - 1U), true);
-    }
-    /* pencil tip */
-    msg_draw_line((uint8_t)(x + 2U), (uint8_t)(y + 25U), (uint8_t)(x + 6U), (uint8_t)(y + 23U), true);
-    msg_draw_line((uint8_t)(x + 2U), (uint8_t)(y + 25U), (uint8_t)(x + 4U), (uint8_t)(y + 21U), true);
-    msg_set_pixel((uint8_t)(x + 1U), (uint8_t)(y + 26U), true);
-    /* eraser/cap */
-    msg_draw_line((uint8_t)(x + 22U), (uint8_t)(y + 3U), (uint8_t)(x + 26U), y, true);
-    msg_draw_line((uint8_t)(x + 24U), (uint8_t)(y + 6U), (uint8_t)(x + 29U), (uint8_t)(y + 2U), true);
-    msg_draw_line((uint8_t)(x + 26U), y, (uint8_t)(x + 29U), (uint8_t)(y + 2U), true);
-    msg_draw_line((uint8_t)(x + 22U), (uint8_t)(y + 3U), (uint8_t)(x + 24U), (uint8_t)(y + 6U), true);
-    /* writing line */
-    msg_draw_hline((uint8_t)(x + 10U), (uint8_t)(x + 29U), (uint8_t)(y + 27U), true);
-}
-
-static void draw_icon_up_arrow(uint8_t x, uint8_t y)
-{
-    /* HOME icon: bold upload/up arrow, 31x27. */
-    const uint8_t cx = (uint8_t)(x + 15U);
-    for (uint8_t r = 0; r < 9U; r++) {
-        msg_draw_hline((uint8_t)(cx - r), (uint8_t)(cx + r), (uint8_t)(y + r), true);
-    }
-    msg_fill_rect((uint8_t)(x + 12U), (uint8_t)(y + 9U), (uint8_t)(x + 18U), (uint8_t)(y + 22U), true);
-    msg_draw_hline((uint8_t)(x + 4U), (uint8_t)(x + 26U), (uint8_t)(y + 26U), true);
-}
-
-static void draw_icon_floppy(uint8_t x, uint8_t y)
-{
-    /* HOME icon: visually square floppy disk.
-     * The LCD pixels look slightly taller than wide, so the bitmap is
-     * intentionally wider than high (34x24) to read as a square on-device.
-     * Outer shape: square body with only the top-right corner cut off. */
-    msg_draw_hline(x, (uint8_t)(x + 28U), y, true);                 /* top edge stops at the cut */
-    msg_draw_line((uint8_t)(x + 29U), y, (uint8_t)(x + 33U), (uint8_t)(y + 4U), true);
-    msg_draw_vline((uint8_t)(x + 33U), (uint8_t)(y + 4U), (uint8_t)(y + 23U), true);
-    msg_draw_hline(x, (uint8_t)(x + 33U), (uint8_t)(y + 23U), true);
-    msg_draw_vline(x, y, (uint8_t)(y + 23U), true);
-
-    /* Top shutter/label area. */
-    msg_draw_hline((uint8_t)(x + 4U), (uint8_t)(x + 23U), (uint8_t)(y + 3U), true);
-    msg_draw_hline((uint8_t)(x + 4U), (uint8_t)(x + 23U), (uint8_t)(y + 9U), true);
-    msg_draw_vline((uint8_t)(x + 4U), (uint8_t)(y + 3U), (uint8_t)(y + 9U), true);
-    msg_draw_vline((uint8_t)(x + 23U), (uint8_t)(y + 3U), (uint8_t)(y + 9U), true);
-    msg_fill_rect((uint8_t)(x + 17U), (uint8_t)(y + 4U), (uint8_t)(x + 20U), (uint8_t)(y + 7U), true);
-
-    /* Bottom label window, kept wide to avoid a tall/narrow look. */
-    msg_draw_hline((uint8_t)(x + 6U), (uint8_t)(x + 27U), (uint8_t)(y + 14U), true);
-    msg_draw_hline((uint8_t)(x + 6U), (uint8_t)(x + 27U), (uint8_t)(y + 22U), true);
-    msg_draw_vline((uint8_t)(x + 6U), (uint8_t)(y + 14U), (uint8_t)(y + 22U), true);
-    msg_draw_vline((uint8_t)(x + 27U), (uint8_t)(y + 14U), (uint8_t)(y + 22U), true);
-    msg_draw_hline((uint8_t)(x + 9U), (uint8_t)(x + 24U), (uint8_t)(y + 17U), true);
-    msg_draw_hline((uint8_t)(x + 9U), (uint8_t)(x + 24U), (uint8_t)(y + 19U), true);
-}
+/* Home artwork is data, not executable drawing code. Keeping it in the
+ * per-firmware external asset pack preserves the GOGU icons and recovers
+ * internal flash without turning Messenger into an overlay application. */
+static const uint32_t home_icons[4][34] FW_ASSET = {
+    {0x00000000u,0x00000000u,0x003ffff0u,0x00300050u,0x00280090u,0x00280090u,0x00240110u,0x00220110u,0x00210210u,0x00210410u,0x00208410u,0x00204810u,0x00205010u,0x00203010u,0x00202010u,0x00202010u,0x00204010u,0x00204010u,0x00202010u,0x00202010u,0x00203010u,0x00205010u,0x00204810u,0x00208410u,0x00210410u,0x00210210u,0x00220110u,0x00240110u,0x00280090u,0x00280090u,0x00300050u,0x003ffff0u,0x00000000u,0x00000000u},
+    {0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x04000000u,0x02000000u,0x01800000u,0x01e00000u,0x00e00000u,0x00f00000u,0x00380000u,0x001c0000u,0x000e0000u,0x08070000u,0x08038000u,0x0801c000u,0x0800e000u,0x08007000u,0x08003800u,0x08001c00u,0x08000e00u,0x08000700u,0x08000380u,0x080001c0u,0x080000e0u,0x08000078u,0x0800003cu,0x0800005au,0x08000022u,0x08000011u,0x08000012u,0x0800000au,0x08000004u,0x00000000u},
+    {0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x08000000u,0x08000000u,0x08000000u,0x08000200u,0x08000300u,0x08000380u,0x080003c0u,0x080003e0u,0x08fffff0u,0x08fffff8u,0x08fffffcu,0x08fffffeu,0x08fffffcu,0x08fffff8u,0x08fffff0u,0x080003e0u,0x080003c0u,0x08000380u,0x08000300u,0x08000200u,0x08000000u,0x08000000u,0x08000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u},
+    {0x03fffffcu,0x02000004u,0x02000004u,0x02000004u,0x02000fe4u,0x02000824u,0x03ff0824u,0x03010824u,0x03010824u,0x03290824u,0x03290824u,0x03290824u,0x03290824u,0x03290824u,0x03290824u,0x03290824u,0x03290824u,0x03290be4u,0x03290be4u,0x03290be4u,0x03290be4u,0x03290824u,0x03290824u,0x03290fe4u,0x03290004u,0x03010004u,0x03010004u,0x03ff0004u,0x02000004u,0x02000004u,0x02000008u,0x02000010u,0x02000020u,0x03ffffc0u},
+};
 
 static void draw_home_icon(uint8_t idx)
 {
-    /* Icons share one center point in the right side, midway between the
-     * INBOX and DRAFTS rows.  They are not tied to the bottom separator. */
-    switch (idx) {
-        case 0: draw_icon_envelope(88U, 17U); break;  /* 30x18, center y~26 */
-        case 1: draw_icon_pencil(89U, 13U); break;    /* 30x28, center y~27 */
-        case 2: draw_icon_up_arrow(88U, 14U); break;  /* 31x27, center y~27 */
-        default: draw_icon_floppy(86U, 15U); break;   /* 34x24, visual center y~27 */
-    }
+    uint32_t columns[34];
+    FW_ASSETS_Read(home_icons[idx & 3u], columns, sizeof(columns));
+    for (uint8_t x = 0u; x < 34u; x++)
+        for (uint8_t y = 0u; y < 28u; y++)
+            if (columns[x] & ((uint32_t)1u << y))
+                msg_set_pixel((uint8_t)(86u + x), (uint8_t)(13u + y), true);
 }
 
 static void draw_home(void)
@@ -334,6 +247,7 @@ static void draw_list(void)
     }
     for (uint8_t row = 0; row < UI_GOGU_CONTENT_ROWS; row++) {
         uint8_t idx = gMsgScroll + row;
+        char age[5] = { 0 };
         if (idx >= count) break;
         if (gMsgScreen == MSG_SCREEN_DRAFTS) {
             char draft[MSG_TEXT_LEN + 1];
@@ -344,41 +258,46 @@ static void draw_list(void)
             MSG_OutboxMessage_t message;
             if (!MSG_STORE_GetOutbox(idx, &message)) break;
             char st = '?';
-            char age[5];
             format_age(message.age_seconds, age, sizeof(age));
             if (message.status == MSG_STATUS_ACKED) st = '+';
             else if (message.status == MSG_STATUS_FAILED) st = 'x';
-            /* Fill the complete 18-character row so the age column reaches
-             * the LCD's right edge instead of ending two character cells
-             * early. */
-            memset(buf, ' ', 18u);
-            buf[18] = 0;
             buf[0] = st;
-            for (uint8_t j = 0u; j < 13u && message.text[j]; j++)
-                buf[1u + j] = message.text[j];
-            for (uint8_t j = 0u; j < 4u && age[j]; j++)
-                buf[14u + j] = age[j];
+            buf[1] = ' ';
+            uint8_t n = 0u;
+            while (n < sizeof(buf) - 3u && message.text[n]) {
+                buf[2u + n] = message.text[n];
+                ++n;
+            }
+            buf[2u + n] = '\0';
         } else {
             MSG_InboxMessage_t message;
             if (!MSG_STORE_GetInbox(idx, &message)) break;
-            char age[5];
             format_age(message.age_seconds, age, sizeof(age));
-            /* Keep an explicit unread marker before the sender.  The complete
-             * row remains 18 cells: marker, six-character callsign,
-             * five-character preview and age. */
-            memset(buf, ' ', 18u);
-            buf[18] = 0;
+            memset(buf, 0, sizeof(buf));
             buf[0] = message.unread ? '*' : ' ';
-            for (uint8_t j = 0u; j < 6u && message.from[j]; j++)
-                buf[1u + j] = message.from[j];
-            for (uint8_t j = 0u; j < 5u && message.text[j]; j++)
-                buf[8u + j] = message.text[j];
-            for (uint8_t j = 0u; j < 4u && age[j]; j++)
-                buf[14u + j] = age[j];
+            uint8_t pos = 1u;
+            while (pos < 7u && message.from[pos - 1u]) {
+                buf[pos] = message.from[pos - 1u];
+                ++pos;
+            }
+            while (pos < 8u) buf[pos++] = ' ';
+            for (uint8_t j = 0u; pos < sizeof(buf) - 1u && message.text[j]; j++)
+                buf[pos++] = message.text[j];
+            buf[pos] = '\0';
         }
-        /* Pixel-positioned renderer safely supports the complete 18-cell
-         * row and keeps its selection capsule inside x=0..127. */
-        print_line_y(buf, UI_GOGU_CONTENT_ROW_Y(row), idx == gMsgCursor);
+        const uint8_t y = UI_GOGU_CONTENT_ROW_Y(row);
+        if (age[0]) {
+            const uint8_t age_x = msg_small_right_x(age);
+            const uint8_t max_chars = age_x > 2u ? (uint8_t)((age_x - 2u) / (FONT_SMALL_WIDTH + 1u)) : 0u;
+            if (max_chars < sizeof(buf))
+                buf[max_chars] = '\0';
+        }
+        msg_draw_small_at_y(buf, 1u, y, false);
+        if (age[0]) {
+            msg_draw_small_at_y(age, msg_small_right_x(age), y, false);
+        }
+        if (idx == gMsgCursor)
+            UI_GOGU_InvertBand(y > 0u ? (uint8_t)(y - 1u) : y, 9u);
     }
     UI_GOGU_DrawFooter(gMsgScreen == MSG_SCREEN_DRAFTS ? "EDIT" : "READ",
                        gMsgScreen == MSG_SCREEN_DRAFTS ? NULL : "F:DEL", "EXIT");

@@ -1,7 +1,7 @@
 # APRS RX: on-radio APRS receiver (work in progress)
 
 Goal: an overlay app that receives APRS (AX.25 UI frames, Bell 202 AFSK 1200
-bauds) on the UV-K1 / UV-K5 v3 and keeps the last five frames, shown one at a time.
+bauds) on the UV-K1 / UV-K5 v3 and keeps the last three frames, shown one at a time.
 
 Status:
 
@@ -11,7 +11,7 @@ Status:
 | Audio path an app can sample | **Done** by EPIRB 406: RX audio on PA4, ADC channel 4 at 9.6 kHz |
 | Integer demodulator, modelled on synthetic audio (`test/model_rx.py`) | **Done** (see below) |
 | Flipper Zero test transmitter (`test/flipper_aprs.py`) | **Done**, files in `test/flipper/` |
-| Radio app (`aprsrx_app.c`) | **v0.1 receives the Flipper frames on the radio**; v0.3 decodes Mic-E (on air: F5RAV via F1PRY-14); v0.4 decodes continuously with 3 slicers (on air: F1PRY-14 via F5KTR-3); v0.5 shows standard positions; v0.6 adds the speaker key; v0.7 adds the corrected 20x20 APRS symbol bitmaps; v0.8 saves the speaker setting; v0.9 scrolls long compact frames; v0.10 fixes the UP/DOWN direction; v0.11 gates the speaker with the squelch; v1.0 is the same app, renumbered |
+| Radio app (`aprsrx_app.c`) | **v0.1 receives the Flipper frames on the radio**; v0.3 decodes Mic-E (on air: F5RAV via F1PRY-14); v0.4 decodes continuously with 3 slicers (on air: F1PRY-14 via F5KTR-3); v0.5 shows standard positions; v0.6 adds the speaker key; v0.7 adds the corrected 20x20 APRS symbol bitmaps; v0.8 saves the speaker setting; v0.9 scrolls long compact frames; v0.10 fixes the UP/DOWN direction; v0.11 gates the speaker with the squelch; v1.0 is the same app, renumbered; v1.1 saves the view and speaker at each key, so a switch-off keeps them; v1.2 opens the position shown in GeoNav |
 | Bench test with the Flipper on 433.650 MHz | **Done** (2026-09-30, v0.1: `_long` 10/10 in STD; `_badfcs` not shown) |
 | Real station: FT3D beacon on 144.800 MHz | **Done** (2026-09-30, v0.1: Mic-E frame `>TXUPX9` received, FCS good, = 48°50.89' N 2°16.25' E) |
 | Mic-E decoding (`test/mice.py`: spec encoder vs the app's decoder) | **Done** in the model: 6 cases + the FT3D frame |
@@ -40,11 +40,11 @@ back-to-back flags) or a frame whose first bytes look like a callsign (busy
 ~4 % of the time on noise, in the model), and after 3 s of busy at the latest.
 The screen is redrawn after a new frame, a key, or every 5 s.
 
-The RAM history holds five frames, newest first; a new frame replaces the
+The RAM history holds three frames, newest first; a new frame replaces the
 oldest when the history is full. The screen shows one frame at a time: its
 callsign in the large bold font, fixed on line 0, and its body scrolled under it
 (y = 8 to 30). At the right of the callsign, once several frames are kept, a capsule
-tells which frame is shown: `2/5`, the second newest of five kept (`1` is the
+tells which frame is shown: `2/3`, the second newest of three kept (`1` is the
 newest). Left of it (or alone at the edge with a single frame), a second capsule
 shows the count of frames received. The symbol and RSSI are those of the frame shown. A new frame is
 shown at once, from its first row. UP/DOWN held scrolls the body and stops at
@@ -68,7 +68,8 @@ Keys (UV-K5 and UV-K1):
 | UP/DOWN (pressed again at the first / last row) | Show the newer / older frame, from its first row |
 | * | Normal / compact view, saved, returns to the first row of the frame shown. The callsign stays large and bold on line 0. Body rows use the normal font (18 characters) or 3x5 font (32 characters), continuous 1 px scrolling |
 | 1 | Speaker on/off, saved (v0.8; off by default), gated by the squelch (v0.11); FoxHunt's speaker icon in the status bar while on |
-| 2 | Clear all five frames and the counters |
+| 2 | Clear all three frames and the counters |
+| MENU | Open the Mic-E or uncompressed position of the frame shown in GeoNav. Ambiguous (Mic-E shows its hidden digits as `?`), compressed and 0/0 (no GPS fix) positions are ignored. `EXIT` in GeoNav returns to APRS RX with an empty history. Mic-E altitude is forwarded when present |
 | EXIT | Quit |
 
 The receive path is the firmware's own (STD: 300 Hz high-pass, de-emphasis,
@@ -76,7 +77,7 @@ The receive path is the firmware's own (STD: 300 Hz high-pass, de-emphasis,
 EPIRB 406); every on-air decode was made in STD and the model shows no gain
 for RAW, so v0.4 dropped it to fit the 4 KiB overlay.
 
-The five frame buffers and their rotating pointers live on `app_main`'s stack;
+The three frame buffers and their rotating pointers live on `app_main`'s stack;
 the demodulator state lives in `listen`. Frames are copied only once on receipt;
 rotation moves pointers, not payloads. Buffers and pointers take 1690 bytes on
 the MCU, 1360 bytes more than the former 330-byte buffer (676 more than three

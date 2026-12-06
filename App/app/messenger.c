@@ -79,14 +79,14 @@ static void show_tx_blocked_notice(bool play_now)
     gUpdateDisplay = true;
 }
 
-static bool handle_send_failure(const char *text)
+static bool handle_send_failure(void)
 {
     if (MSG_RF_LastSendWasBlocked()) {
         show_tx_blocked_notice(false);
         return true;
     }
-    MSG_STORE_AddOutboxDemo(text);
-    return false;
+    gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_FORCE;
+    return true;
 }
 
 static void handle_range_ping_failure(bool automatic)
@@ -549,7 +549,7 @@ void MSG_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
                 if (gMsgReadSource == MSG_SCREEN_OUTBOX) {
                     const char *text = read_message_text();
                     if (text) {
-                        if (!MSG_RF_SendText(text) && handle_send_failure(text)) break;
+                        if (!MSG_RF_SendText(text) && handle_send_failure()) break;
                     }
                     open_sent_after_send();
                 } else {
@@ -577,11 +577,11 @@ void MSG_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
                      */
                     MSG_STORE_SetDraft(gMsgComposeDraftIndex, gMsgComposeBuf);
                     const char *send_text = gMsgComposeBuf[0] ? gMsgComposeBuf : "EMPTY";
-                    if (!MSG_RF_SendText(send_text) && handle_send_failure(send_text)) break;
+                    if (!MSG_RF_SendText(send_text) && handle_send_failure()) break;
                     open_sent_after_send();
                 } else {
                     const char *send_text = gMsgComposeBuf[0] ? gMsgComposeBuf : "EMPTY";
-                    if (!MSG_RF_SendText(send_text) && handle_send_failure(send_text)) break;
+                    if (!MSG_RF_SendText(send_text) && handle_send_failure()) break;
                     open_sent_after_send();
                 }
             }

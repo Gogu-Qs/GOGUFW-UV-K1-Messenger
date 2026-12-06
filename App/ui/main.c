@@ -57,6 +57,23 @@
 center_line_t center_line = CENTER_LINE_NONE;
 
 #ifdef ENABLE_FEAT_F4HWN
+enum {
+#ifdef ENABLE_GOGUFW_SCRAMBLER
+    VFO_CLASSIC_BANDWIDTH_X = 88,
+    VFO_CLASSIC_FSK_ICON_X = 111,
+    VFO_TINY_FSK_ICON_X = 111,
+    VFO_SCRAMBLER_TEXT_X = 117,
+    VFO_ROGER_ICON_X = 121,
+#else
+    VFO_CLASSIC_BANDWIDTH_X = 88,
+    VFO_CLASSIC_FSK_ICON_X = 109,
+    VFO_TINY_FSK_ICON_X = 106,
+    VFO_ROGER_ICON_X = 121,
+#endif
+};
+#endif
+
+#ifdef ENABLE_FEAT_F4HWN
     // static int8_t RxBlink;
     static int8_t RxBlinkLed = 0;
     static int8_t RxBlinkLedCounter;
@@ -2369,51 +2386,41 @@ void UI_DisplayMain(void)
             UI_PrintStringSmallNormal("DTMF", LCD_WIDTH + 78, 0, line + 1);
 #endif
 
-#ifndef ENABLE_FEAT_F4HWN
+#if !defined(ENABLE_FEAT_F4HWN) || defined(ENABLE_GOGUFW_SCRAMBLER)
         // show the audio scramble symbol
         if (vfoInfo->SCRAMBLING_TYPE > 0 && gSetting_ScrambleEnable)
             UI_PrintStringSmallNormal("SCR", LCD_WIDTH + 106, 0, line + 1);
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN
-        /*
-        if(isMainVFO)   
-        {
-            if(gMonitor)
-            {
-                sprintf(String, "%s", "MONI");
-            }
-            
-            if (gSetting_set_gui)
-            {
-                if(!gMonitor)
-                {
-                    sprintf(String, "SQL%d", gEeprom.SQUELCH_LEVEL);
-                }
-                UI_PrintStringSmallNormal(String, LCD_WIDTH + 98, 0, line + 1);
-            }
-            else
-            {
-                if(!gMonitor)
-                {
-                    sprintf(String, "SQL%d", gEeprom.SQUELCH_LEVEL);
-                }
-                GUI_DisplaySmallest(String, 110, line == 0 ? 17 : 49, false, true);
-            }
-        }
-        */
-        if (isMainVFO) {
-           if (gMonitor) {
-                strcpy(String, "MONI");
-           } else {
-                sprintf(String, "SQL%d", gEeprom.SQUELCH_LEVEL);
-           }
+        uint8_t *policyLine = p_line0 + (2 * LCD_WIDTH);
 
-           if (gSetting_set_gui) {
+        if (isMainVFO && (gMonitor || gSquelchDisplayCountdown_500ms > 0)) {
+            if (gMonitor)
+                strcpy(String, "MONI");
+            else
+                sprintf(String, "SQL%u", gEeprom.SQUELCH_LEVEL);
+            if (gSetting_set_gui)
                 UI_PrintStringSmallNormal(String, LCD_WIDTH + 98, 0, line + 1);
-           } else {
+            else
                 GUI_DisplaySmallest(String, 110, line == 0 ? 17 : 49, false, true);
-           }
+        } else {
+            const uint8_t fskIconX = gSetting_set_gui
+                                   ? VFO_TINY_FSK_ICON_X
+                                   : VFO_CLASSIC_FSK_ICON_X;
+            if (IS_MR_CHANNEL(vfoInfo->CHANNEL_SAVE)) {
+                if (!vfoInfo->NO_FSK_TX)
+                    FW_ASSETS_Read(BITMAP_FskTx, policyLine + fskIconX,
+                                   sizeof(BITMAP_FskTx));
+                if (gEeprom.ROGER != ROGER_MODE_OFF && !vfoInfo->NO_ROGER)
+                    FW_ASSETS_Read(BITMAP_NoRoger, policyLine + VFO_ROGER_ICON_X,
+                                   LCD_WIDTH - VFO_ROGER_ICON_X);
+            }
+#ifdef ENABLE_GOGUFW_SCRAMBLER
+            if (vfoInfo->SCRAMBLING_TYPE > 0 && gSetting_ScrambleEnable)
+                GUI_DisplaySmallest("S", VFO_SCRAMBLER_TEXT_X,
+                                    line == 0 ? 17 : 49, false, true);
+#endif
         }
 #endif
     }

@@ -16,6 +16,9 @@ k5_eeprom.raw
 /build
 __pycache__/
 
+# Local release candidates are uploaded as GitHub release assets, not committed.
+/release/
+
 .DS_Store
 AGENTS.md
 
