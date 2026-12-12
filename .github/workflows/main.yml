@@ -5,7 +5,7 @@ on:
     branches: [ main ]
 
 env:
-  GOGUFW_VERSION: 5.0.2
+  GOGUFW_VERSION: 5.1.0
 
 jobs:
   build:
@@ -23,7 +23,8 @@ jobs:
 
     - name: Compile GOGUFW release overlays
       run: |
-        ./compile-app.sh aprsedit aprsrx aprstx search fm fmmemory acarsrx sysinfo flashmap
+        ./compile-app.sh aprsedit aprsrx aprstx search fm fmmemory acarsrx sysinfo flashmap \
+            kisstnc sondefind sondemts01 aprsmsg aprsmsgrx
 
     - name: Package GOGUFW release downloads
       run: |

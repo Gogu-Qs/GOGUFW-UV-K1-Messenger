@@ -6,7 +6,7 @@ set -euo pipefail
 #   ./compile-firmware.sh [Preset] [CMake options...]
 # Examples:
 #   ./compile-firmware.sh Fusion
-#   ./compile-firmware.sh GOGUFW-5.0.2
+#   ./compile-firmware.sh GOGUFW-5.1.0
 #   ./compile-firmware.sh Transfer
 #   ./compile-firmware.sh FieldOps
 #   ./compile-firmware.sh Labs
@@ -37,9 +37,9 @@ EXTRA_ARGS=("$@")
 # ---------------------------------------------
 # Validate preset name
 # ---------------------------------------------
-if [[ ! "$PRESET" =~ ^(Custom|Fusion|Service|GOGUFW-5\.0\.2|All)$ ]]; then
+if [[ ! "$PRESET" =~ ^(Custom|Fusion|Service|GOGUFW-5\.1\.0|All)$ ]]; then
   echo "❌ Unknown preset: '$PRESET'"
-  echo "Valid presets are: Custom, Fusion, Service, GOGUFW-5.0.2, All"
+  echo "Valid presets are: Custom, Fusion, Service, GOGUFW-5.1.0, All"
   exit 1
 fi
 

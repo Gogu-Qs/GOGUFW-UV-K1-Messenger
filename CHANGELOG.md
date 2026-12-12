@@ -1,5 +1,32 @@
 # Changelog
 
+## GOGUFW 5.1.0
+
+### Full Watch and radio controls
+
+- Use **F + 2** or the assigned VFO-switch action to cycle through A, B and the configured C/D priority channels. Full Watch skips missing or duplicate priority memories. Edits to a priority VFO in frequency mode stay with that virtual VFO.
+- F1, F2 and long MENU assignment lists skip actions that the build or the installed overlays cannot provide. Existing action IDs remain compatible with saved settings and the matching CHIRP module.
+- Restored legacy PTT operation when AM is selected on frequencies at or above 137 MHz that pass the firmware's TX frequency check. This uses the existing transmit chain.
+- Updated the GOGUFW 5.1.0 CHIRP module for the 1024-channel memory layout and the corresponding settings.
+
+### UV Studio and overlay tuning
+
+- The Apps view identifies the device as `v7.0 GOGU 5.1.0`. UV Studio still selects the F4HWN 7.0.0 catalog and the 64-slot layout.
+- **Apply order** and **Renumber** can use bounded app-slot reads on GOGUFW. App moves preserve the slot's settings and mutable assets.
+- APRS Map and KISS TNC start from the frequency saved in **APRS Edit**. The radio restores the selected VFO when the overlay exits.
+
+### Radiosondes
+
+- **Sonde Find 0.15-gogu** scans in fixed 5 kHz steps. Its spectrum updates as the sweep runs and retains the previous trace ahead of the cursor. Detected peaks are verified and ranked by strength. The six slots fill as signals are confirmed.
+- Highlight a Sonde Find result with the navigation keys and use **MENU** to assign that frequency to the selected A/B VFO. The radio returns to its main screen with a 5 kHz step.
+- **Sonde MTS01 1.17-gogu** starts from the selected VFO or memory frequency. The redesigned display shows decoded MTS01 data. **F** opens manual frequency entry and **MENU** toggles automatic scanning outside the editor.
+
+### Experimental APRS messaging overlays
+
+- **APRS MSG TX 0.6** keeps the three most recent recipients, including their SSIDs. The four-row recipient list includes **NEW CALL**. A completed transmission opens **APRS MSG RX 0.8** automatically.
+- **APRS MSG RX 0.8** shows a session Inbox with message previews and matching ACK/REJ packets. It can reply automatically to numbered messages and uses the normal backlight timer and a short beep for a new message. **1** toggles the background VFO check.
+- Both apps are supplied in a separate experimental ZIP. The modem and ACK paths passed software tests. End-to-end RF reception on the radio remains unverified.
+
 ## GOGUFW 5.0.2
 
 ### Keypad lock, Spectrum and Messenger

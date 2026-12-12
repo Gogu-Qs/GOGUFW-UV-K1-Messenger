@@ -386,7 +386,7 @@ _Static_assert(offsetof(app_api_t, sys_edition) == 276u &&
  * official API levels remain free to append fields after byte 408. */
 #define APP_GOGU_API_MAGIC 0x55474F47u /* "GOGU" little-endian */
 #define APP_GOGU_API_MAJOR 1u
-#define APP_GOGU_API_LEVEL 5u
+#define APP_GOGU_API_LEVEL 7u
 #define APP_GOGU_API_QUERY 0xFFFFu
 
 typedef struct gogu_api {
@@ -440,7 +440,10 @@ typedef struct gogu_api {
 
     /* Resident-channel priority while Broadcast FM runs.
      * Returns true while main-channel RX owns the audio/display, including the
-     * same five-second post-RX hold used by the former resident FM screen. */
+     * same five-second post-RX hold used by the former resident FM screen.
+     * Level 6: frequency zero runs this service without the FM chip. Pass
+     * fm_scanning=true once to tune to the saved voice VFO, then poll every
+     * 50 ms with false. Pause the app's audio capture before probing. */
     bool (*fm_radio_service)(uint16_t fm_freq, uint8_t fm_band, bool fm_scanning);
 
     /* API level 2: lets overlay editors use the resident text-editor caret
@@ -462,9 +465,13 @@ typedef struct gogu_api {
      * The selected resident VFO is restored when the overlay returns. */
     void (*radio_tune_am)(uint32_t frequency);
 
+    /* API level 7: stage a 5 kHz receive frequency for the selected A/B VFO.
+     * The firmware saves it and returns to the main screen on overlay exit. */
+    bool (*stage_vfo_frequency)(uint32_t frequency);
+
 } gogu_api_t;
 
-_Static_assert(sizeof(gogu_api_t) == 108u,
+_Static_assert(sizeof(gogu_api_t) == 112u,
                "GOGUFW extension ABI changed");
 
 static inline const gogu_api_t *APP_GoguApi(const app_api_t *api)

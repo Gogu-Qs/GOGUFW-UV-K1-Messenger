@@ -1335,7 +1335,7 @@ void UI_FormatFrequency(uint32_t freq, char *buffer) {
 #define FULL_WATCH_ARROW_Y     25u
 #define FULL_WATCH_ARROW_WIDTH 16u
 
-static bool gFullWatchArrowsVisible;
+static uint8_t gFullWatchArrowsX;
 
 static void UI_MAIN_DrawFullWatchArrows(uint8_t x, uint8_t phase)
 {
@@ -1363,19 +1363,14 @@ static void UI_MAIN_DrawFullWatchArrows(uint8_t x, uint8_t phase)
 
 void UI_MAIN_UpdateFullWatchArrows(void)
 {
-    if (!gFullWatchArrowsVisible ||
+    if (!gFullWatchArrowsX ||
         gScreenToDisplay != DISPLAY_MAIN ||
         center_line != CENTER_LINE_NONE ||
         gUpdateDisplay ||
         APP_IsScreenSaverDisplayed())
         return;
 
-    uint8_t count;
-    APP_GetFullWatchBackgroundVfos(&count);
-    if (count == 0)
-        return;
-
-    const uint8_t x = count == 1 ? 53u : 45u;
+    const uint8_t x = gFullWatchArrowsX;
     UI_MAIN_DrawFullWatchArrows(x, APP_GetFullWatchScrollPhase());
     ST7565_DrawLine(x, (FULL_WATCH_ARROW_Y / 8u) + 1u,
                     &gFrameBuffer[FULL_WATCH_ARROW_Y / 8u][x],
@@ -1402,12 +1397,12 @@ static void UI_MAIN_DrawFullWatchPriorities(void)
     if (count == 0)
         return;
 
-    gFullWatchArrowsVisible = true;
+    gFullWatchArrowsX = count == 1 ? 53u : 45u;
     UI_LoadText(label, sizeof(label), count == 1
         ? UI_TEXT_TRIPLE_WATCH
         : UI_TEXT_QUAD_WATCH);
     GUI_DisplaySmallest(label, 3u, 25u, false, true);
-    UI_MAIN_DrawFullWatchArrows(count == 1 ? 53u : 45u,
+    UI_MAIN_DrawFullWatchArrows(gFullWatchArrowsX,
                                 APP_GetFullWatchScrollPhase());
 
     for (uint8_t i = 0; i < count; i++)
@@ -1418,12 +1413,12 @@ static void UI_MAIN_DrawFullWatchPriorities(void)
         char text[5];
         if (IS_MR_CHANNEL(channel))
             sprintf(text, "%04u", channel + 1u);
+#ifdef ENABLE_NOAA
+        else if (IS_NOAA_CHANNEL(channel))
+            sprintf(text, "N%u", channel - NOAA_CHANNEL_FIRST + 1u);
+#endif
         else
-        {
-            const bool isFrequency = IS_FREQ_CHANNEL(channel);
-            sprintf(text, isFrequency ? "F%u" : "N%u",
-                    channel - (isFrequency ? FREQ_CHANNEL_FIRST : NOAA_CHANNEL_FIRST) + 1u);
-        }
+            sprintf(text, "F%u", channel - FREQ_CHANNEL_FIRST + 1u);
 
         const uint8_t x1 = (count == 1 ? 72u : 64u) + i * 23u;
         GUI_DisplaySmallestInverse(text, x1 + 2u, 3, false, true, x1 + 19u);
@@ -1492,7 +1487,7 @@ void UI_DisplayMain(void)
 
     center_line = CENTER_LINE_NONE;
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
-    gFullWatchArrowsVisible = false;
+    gFullWatchArrowsX = 0u;
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN_SCAN_PROGRESS

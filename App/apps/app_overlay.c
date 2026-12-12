@@ -129,7 +129,7 @@ static struct {
 #ifdef ENABLE_FEAT_F4HWN_OVERLAY_BEAM
     uint16_t beam_pending_channel;
 #endif
-    uint16_t mr_pending_channel;
+    uint32_t pending_vfo; /* Memory index or a receive frequency in 10 Hz units. */
     uint8_t run_slot;
     uint8_t cfg_len;       /* staged length; 0 = nothing to commit */
     bool journal_ready, journal_pending;
@@ -642,7 +642,7 @@ static int app_mr(uint8_t op, uint16_t index, void *out)
 #endif
         if (app_state.mr_dirty || app_mr_read(index, NULL) < 0)
             return APP_MR_INVALID;
-        app_state.mr_pending_channel = index;
+        app_state.pending_vfo = index;
         app_state.mr_dirty = true;
         gAppVfoExit = true;
         return 0;
@@ -651,14 +651,40 @@ static int app_mr(uint8_t op, uint16_t index, void *out)
     return APP_MR_INVALID;
 }
 
+#ifndef ENABLE_FEAT_F4HWN_OVERLAY_BEAM
+static bool app_stage_vfo_frequency(uint32_t frequency)
+{
+    if (app_state.mr_dirty || RX_freq_check(frequency))
+        return false;
+    app_state.pending_vfo = frequency;
+    app_state.mr_dirty = true;
+    gAppVfoExit = true;
+    return true;
+}
+#endif
+
 static void app_mr_commit(void)
 {
     if (!app_state.mr_dirty)
         return;
     app_state.mr_dirty = false;
     const uint8_t vfo = gEeprom.TX_VFO;
-    gEeprom.MrChannel[vfo] = app_state.mr_pending_channel;
-    gEeprom.ScreenChannel[vfo] = app_state.mr_pending_channel;
+#ifndef ENABLE_FEAT_F4HWN_OVERLAY_BEAM
+    if (!IS_MR_CHANNEL(app_state.pending_vfo)) {
+        VFO_Info_t *const info = &gEeprom.VfoInfo[vfo];
+        info->Band = FREQUENCY_GetBand(app_state.pending_vfo);
+        const uint16_t channel = FREQ_CHANNEL_FIRST + info->Band;
+        info->freq_config_RX.Frequency = app_state.pending_vfo;
+        info->STEP_SETTING = STEP_5kHz;
+        info->FrequencyReverse = false;
+        SETTINGS_SaveChannel(channel, vfo, info, 3);
+        gEeprom.FreqChannel[vfo] = gEeprom.ScreenChannel[vfo] = channel;
+    } else
+#endif
+    {
+        gEeprom.MrChannel[vfo] = app_state.pending_vfo;
+        gEeprom.ScreenChannel[vfo] = app_state.pending_vfo;
+    }
 #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
     gRemoveOffset = false;
     gPowerHigh = false;
@@ -721,6 +747,14 @@ static void app_radio_tune_am(uint32_t frequency)
     app_radio_tune_mode_power(frequency, APP_RADIO_POWER_HIGH, MODULATION_AM);
 }
 
+static void app_restore_vfos(void)
+{
+    gEeprom.RX_VFO = app_state.saved_rx_vfo;
+    gRxVfo = app_state.saved_rx;
+    gTxVfo = app_state.saved_tx;
+    gCurrentVfo = app_state.saved_current;
+}
+
 static void app_radio_tune_aprs(void)
 {
     for (uint8_t slot = 0; slot < APP_SLOT_COUNT; slot++) {
@@ -730,15 +764,18 @@ static void app_radio_tune_aprs(void)
             h.asset_size < APRS_PROFILE_LEN ||
             (!(h.required_caps & APP_CAP_GOGU_EXT) && !app_uses_legacy_gogu_api(&h)))
             continue;
-        uint32_t magic, saved;
-        uint8_t radio[5];
+        uint32_t magic;
+        struct {
+            uint32_t frequency_khz;
+            uint8_t power;
+        } radio;
         const uint32_t base = APP_SLOT_BASE(slot) + APP_ASSET_OFFSET;
         PY25Q16_ReadBuffer(base, &magic, sizeof(magic));
-        PY25Q16_ReadBuffer(base + APRS_PROFILE_FREQ_KHZ, radio, sizeof(radio));
-        memcpy(&saved, radio, sizeof(saved));
-        if (magic == APRS_PROFILE_MAGIC && saved >= APRS_FREQ_KHZ_MIN &&
-            saved <= APRS_FREQ_KHZ_MAX && radio[4] < APP_APRS_POWER_COUNT) {
-            app_radio_tune_power(saved * 100u, radio[4]);
+        PY25Q16_ReadBuffer(base + APRS_PROFILE_FREQ_KHZ, &radio,
+                           sizeof(radio.frequency_khz) + sizeof(radio.power));
+        if (magic == APRS_PROFILE_MAGIC && radio.frequency_khz >= APRS_FREQ_KHZ_MIN &&
+            radio.frequency_khz <= APRS_FREQ_KHZ_MAX && radio.power < APP_APRS_POWER_COUNT) {
+            app_radio_tune_power(radio.frequency_khz * 100u, radio.power);
             return;
         }
     }
@@ -1446,7 +1483,14 @@ static void app_fm_live_rssi(bool *enabled, bool write)
 
 static bool app_fm_radio_service(uint16_t fm_freq, uint8_t fm_band, bool fm_scanning)
 {
-    if (fm_scanning || app_state.fm_tune_guard_ticks) {
+    /* A zero FM frequency is the single-receiver APRS voice probe. The same
+     * voice UI and 100 x 50 ms tail apply, without touching the BK1080. */
+    if (!fm_freq && fm_scanning) {
+        app_restore_vfos();
+        RADIO_SetupRegisters(true);
+        return false;
+    }
+    if (fm_freq && (fm_scanning || app_state.fm_tune_guard_ticks)) {
         APP_OverlayRadioService();
         if (app_state.fm_tune_guard_ticks && --app_state.fm_tune_guard_ticks < 26u &&
             !g_SquelchLost)
@@ -1458,7 +1502,7 @@ static bool app_fm_radio_service(uint16_t fm_freq, uint8_t fm_band, bool fm_scan
     if (FUNCTION_IsRx()) {
         app_state.fm_resume_ticks = 100u;
         if (!app_state.fm_suspended) {
-            app_fm_exit();
+            if (fm_freq) app_fm_exit();
             app_state.fm_suspended = true;
             GUI_SelectNextDisplay(DISPLAY_MAIN);
             gUpdateDisplay = true;
@@ -1466,7 +1510,7 @@ static bool app_fm_radio_service(uint16_t fm_freq, uint8_t fm_band, bool fm_scan
     } else if (!app_state.fm_suspended) {
         return false;
     } else if (!app_state.fm_resume_ticks) {
-        app_fm_enter(fm_freq, fm_band);
+        if (fm_freq) app_fm_enter(fm_freq, fm_band);
         app_state.fm_suspended = false;
         return false;
     } else {
@@ -1654,6 +1698,20 @@ static void app_fm_draw_gogu(const app_fm_view_t *v)
 static void app_fm_commit(void) { app_state.fm_dirty = true; }
 #endif
 
+#if defined(ENABLE_GOGUFW_MARINE_COMPAT) && !defined(ENABLE_FEAT_F4HWN_OVERLAY_BEAM)
+/* CRC of the catalog's Marine VHF 1.3 executable. It only tests the VFO's
+ * mode, bandwidth, code types and compander before drawing its screen. */
+#define APP_MARINE_13_CRC 0xf36daa23u
+
+static void app_marine_get(app_beam_channel_t *out)
+{
+    /* The loader supplies a fresh FM/WIDE VFO, with codes and compander off. */
+    _Static_assert(MODULATION_FM == 0 && BANDWIDTH_WIDE == 0 && CODE_TYPE_OFF == 0,
+                   "Marine VHF expects zero for FM, wide and disabled codes");
+    memset(out, 0, sizeof(*out));
+}
+#endif
+
 /* Internal callers discard the header on failure, so read directly into their
  * aligned object without another 64-byte stack object and copy. */
 static bool app_uses_legacy_gogu_api(const app_header_t *h)
@@ -1679,7 +1737,13 @@ static uint8_t app_read_validated_header(uint8_t slot, app_header_t *h)
         (h->api_min > APP_API_LEVEL &&
          (h->api_min > 9u || !app_uses_legacy_gogu_api(h)))) return APP_ERR_ABI;
     if (!(h->flags & APP_FLAG_COMMITTED))     return APP_ERR_NOT_COMMITTED;
-    if (h->required_caps & ~APP_AVAILABLE_CAPS) return APP_ERR_CAP;
+    const uint32_t missing_caps = h->required_caps & ~APP_AVAILABLE_CAPS;
+    if (missing_caps) {
+#if defined(ENABLE_GOGUFW_MARINE_COMPAT) && !defined(ENABLE_FEAT_F4HWN_OVERLAY_BEAM)
+        if (missing_caps != APP_CAP_BEAM2 || h->code_crc32 != APP_MARINE_13_CRC)
+#endif
+            return APP_ERR_CAP;
+    }
     if (h->code_size < 2u || h->code_size > APP_OVERLAY_MAX ||
         (uint32_t)h->entry_off > h->code_size - 2u ||   /* leave room for a 2-byte Thumb insn */
         (h->entry_off & 1u) != 0u ||                   /* entry must be Thumb-aligned (even) */
@@ -1943,6 +2007,8 @@ static const app_api_t app_api FW_ASSET = {
     .beam_get         = app_beam_get,
     .beam_save        = app_beam_save,
     .beam_draw        = app_beam_draw,
+#elif defined(ENABLE_GOGUFW_MARINE_COMPAT)
+    .beam_get         = app_marine_get,
 #endif
     .ticks_ms         = app_ticks_ms,
     .rand32           = app_rand32,
@@ -2010,6 +2076,9 @@ static const gogu_api_t gogu_api_asset FW_ASSET = {
     .text_editor=app_text_editor_service,
     .voice_tx=app_voice_tx, .key_state=app_key_state,
     .radio_tune_am=app_radio_tune_am,
+#ifndef ENABLE_FEAT_F4HWN_OVERLAY_BEAM
+    .stage_vfo_frequency=app_stage_vfo_frequency,
+#endif
 };
 
 /* Old GOGU apps use the first 20 extension services at base API byte 328. */
@@ -2154,12 +2223,22 @@ static uint8_t app_prepare_overlay(uint8_t slot)
     gEeprom.RX_VFO = gEeprom.TX_VFO;
     gRxVfo         = gTxVfo;
     gCurrentVfo    = gTxVfo;
-    RADIO_SetupRegisters(true);
 
-    /* Resolve the frequency before the receive decoder allocates its stack. */
-    if ((h.name[0] == 'K' && h.name[1] == 'I') ||
-        memcmp(h.name, "APRS RX", sizeof("APRS RX")) == 0)
+    /* Tune the shared APRS profile before these overlays start their decoders. */
+    uint32_t name_prefix, name_suffix;
+    memcpy(&name_prefix, h.name, sizeof(name_prefix));
+    memcpy(&name_suffix, h.name + sizeof(name_prefix), sizeof(name_suffix));
+    if (name_prefix == 0x5353494bu || /* "KISS" */
+        (name_prefix == 0x53525041u && /* "APRS" */
+         (name_suffix == 0x00585220u || name_suffix == 0x50414d20u))) /* " RX", " MAP" */
         app_radio_tune_aprs();
+#if defined(ENABLE_GOGUFW_MARINE_COMPAT) && !defined(ENABLE_FEAT_F4HWN_OVERLAY_BEAM)
+    /* Only the known Marine VHF build can pass the BEAM2 check on this preset. */
+    else if (h.required_caps & APP_CAP_BEAM2)
+        app_radio_tune(15680000u);
+#endif
+    else
+        RADIO_SetupRegisters(true);
 
     return APP_OK;
 }
@@ -2295,10 +2374,7 @@ static void app_finish_overlay(uint8_t slot)
 #endif
 
     /* Restore the resident RX/dual-watch tuning the app ran on top of. */
-    gEeprom.RX_VFO = app_state.saved_rx_vfo;
-    gRxVfo         = app_state.saved_rx;
-    gTxVfo         = app_state.saved_tx;
-    gCurrentVfo    = app_state.saved_current;
+    app_restore_vfos();
     gDualWatchActive = app_state.saved_dual_watch_active;
     gScheduleDualWatch = app_state.saved_schedule_dual_watch;
     gDualWatchCountdown_10ms = app_state.saved_dual_watch_countdown;
@@ -2468,7 +2544,7 @@ uint8_t APP_LaunchOverlay(uint8_t slot)
     return rc;
 }
 
-uint8_t APP_SlotErase(uint8_t slot)
+uint8_t APP_SlotErase(uint8_t slot, bool preserve_config)
 {
     if (slot >= APP_SLOT_COUNT)
         return APP_ERR_SLOT;
@@ -2478,30 +2554,35 @@ uint8_t APP_SlotErase(uint8_t slot)
      * installed app's name), so that the same app finds its settings again. */
     uint8_t keep[APP_CFG_OWNER + APP_NAME_LEN - APP_CFG_OFFSET];
     uint8_t *const owner = keep + (APP_CFG_OWNER - APP_CFG_OFFSET);
-    app_header_t h;
-    PY25Q16_ReadBuffer(base + APP_CFG_OFFSET, keep, sizeof(keep));
-    if (*owner == 0xFFu && app_read_validated_header(slot, &h) == APP_OK)
-        memcpy(owner, h.name, APP_NAME_LEN);
+    *owner = 0xFFu;
+    if (preserve_config) {
+        app_header_t h;
+        PY25Q16_ReadBuffer(base + APP_CFG_OFFSET, keep, sizeof(keep));
+        if (*owner == 0xFFu && app_read_validated_header(slot, &h) == APP_OK)
+            memcpy(owner, h.name, APP_NAME_LEN);
+    }
     for (uint32_t off = 0; off < APP_SLOT_STRIDE; off += APP_SECTOR_SIZE)
         PY25Q16_SectorErase(base + off);
-    PY25Q16_InvalidateCache();
-    if (*owner != 0xFFu) {
+    if (*owner != 0xFFu)
         PY25Q16_WriteBuffer(base + APP_CFG_OFFSET, keep, sizeof(keep), false);
-        PY25Q16_InvalidateCache();
-    }
     APP_NotifySlotChanged();
     return APP_OK;
 }
 
-uint8_t APP_SlotWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32_t len)
+uint8_t APP_SlotTransfer(uint8_t slot, uint32_t offset, void *data, uint16_t len, bool read)
 {
     if (slot >= APP_SLOT_COUNT)
         return APP_ERR_SLOT;
-    if (offset > APP_SLOT_STRIDE || len > APP_SLOT_STRIDE - offset)
+    if (len > APP_SLOT_STRIDE || offset > APP_SLOT_STRIDE - len)
         return APP_ERR_SIZE;
-    PY25Q16_WriteBuffer(APP_SLOT_BASE(slot) + offset, data, len, false);
-    PY25Q16_InvalidateCache();
-    app_state.shortcuts_cached = false;
+
+    const uint32_t address = APP_SLOT_BASE(slot) + offset;
+    if (read) {
+        PY25Q16_ReadBuffer(address, data, len);
+    } else {
+        PY25Q16_WriteBuffer(address, data, len, false);
+        app_state.shortcuts_cached = false;
+    }
     return APP_OK;
 }
 

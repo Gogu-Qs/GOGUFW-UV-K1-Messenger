@@ -829,7 +829,8 @@ void APP_StartListening(FUNCTION_Type_t function)
 #endif
 
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
-    APP_FullWatchPromoteCurrentBackground();
+    if (gRxReceptionMode != RX_MODE_NONE)
+        APP_FullWatchPromoteCurrentBackground();
 #endif
     const unsigned int vfo = gEeprom.RX_VFO;
 
@@ -944,44 +945,36 @@ uint32_t APP_SetFrequencyByStep(VFO_Info_t *pInfo, int8_t direction)
 
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
 static VFO_Info_t gFullWatchPriorityVfo[2];
+static uint8_t gFullWatchPriorityMask;
 static VFO_Info_t *gFullWatchForegroundVfo;
+static VFO_Info_t *gFullWatchManualTxVfo;
 static VFO_Info_t *gFullWatchBackgroundVfo[2];
-static uint8_t    gFullWatchCurrentBackground = 0xFFu;
-static uint8_t    gFullWatchBackgroundCount;
-static uint8_t    gFullWatchSequenceIndex = 0xFFu;
-static uint8_t    gFullWatchScrollPhase;
+static uint8_t gFullWatchCurrentBackground = 0xFFu;
+static uint8_t gFullWatchBackgroundCount;
+static uint8_t gFullWatchSequenceIndex = 0xFFu;
+static uint8_t gFullWatchScrollPhase;
 
 void APP_FullWatchReset(void)
 {
     gFullWatchForegroundVfo = NULL;
-    gFullWatchCurrentBackground = 0xFFu;
-    gFullWatchBackgroundCount = 0;
-    gFullWatchSequenceIndex = 0xFFu;
-    gFullWatchScrollPhase = 0u;
+    gFullWatchManualTxVfo = NULL;
 }
 
-static VFO_Info_t *FullWatchLoadPriority(uint8_t priority, uint16_t channel, const ChannelAttributes_t *attributes)
+static bool FullWatchLoadPriority(uint8_t priority, uint16_t channel, const ChannelAttributes_t *attributes)
 {
     ChannelScanDisplayInfo_t info;
     VFO_Info_t *vfo = &gFullWatchPriorityVfo[priority];
-
     if (!SETTINGS_FetchChannelScanDisplayInfo(channel, &info))
-        return NULL;
-
+        return false;
     RADIO_InitInfo(vfo, channel, info.rx.Frequency);
     SETTINGS_ApplyChannelScanDisplayInfo(vfo, channel, &info);
-
     vfo->SCANLIST_PARTICIPATION = attributes->scanlist;
     vfo->Compander = attributes->compander;
-
-    if (!gSetting_350EN &&
-        vfo->pRX->Frequency >= 35000000 &&
-        vfo->pRX->Frequency < 40000000)
+    if (!gSetting_350EN && vfo->pRX->Frequency >= 35000000 && vfo->pRX->Frequency < 40000000)
         vfo->pRX->Frequency = 43300000;
-
     SETTINGS_FetchChannelName(vfo->Name, channel);
     RADIO_ConfigureSquelchAndOutputPower(vfo);
-    return vfo;
+    return true;
 }
 
 static uint8_t FullWatchReplacementVfo(void)
@@ -989,33 +982,52 @@ static uint8_t FullWatchReplacementVfo(void)
     return gEeprom.TX_VFO ^ (gEeprom.CROSS_BAND_RX_TX != CROSS_BAND_OFF);
 }
 
+/* Rebuild the visible/background slots from the same live A/B/C/D objects.
+ * Manual navigation keeps edits to C/D until a normal VFO reset reloads them. */
+static void FullWatchSetForeground(uint8_t selected)
+{
+    VFO_Info_t *const replacement = &gEeprom.VfoInfo[FullWatchReplacementVfo()];
+    gFullWatchForegroundVfo = replacement;
+    gFullWatchManualTxVfo = NULL;
+    gFullWatchBackgroundCount = 0;
+    for (uint8_t priority = 0; priority < 2u; priority++) {
+        if (!(gFullWatchPriorityMask & (1u << priority)))
+            continue;
+        VFO_Info_t *background = &gFullWatchPriorityVfo[priority];
+        if (selected == priority + 2u) {
+            if (gEeprom.CROSS_BAND_RX_TX != CROSS_BAND_OFF) {
+                gFullWatchManualTxVfo = background;
+                background = &gEeprom.VfoInfo[gEeprom.TX_VFO];
+            } else {
+                gFullWatchForegroundVfo = background;
+                background = replacement;
+            }
+        }
+        gFullWatchBackgroundVfo[gFullWatchBackgroundCount++] = background;
+    }
+    gFullWatchSequenceIndex = gFullWatchCurrentBackground = 0xffu;
+    gFullWatchScrollPhase = 0u;
+}
+
 static void FullWatchInitialize(void)
 {
     if (gFullWatchForegroundVfo != NULL)
         return;
-
-    gFullWatchForegroundVfo = &gEeprom.VfoInfo[FullWatchReplacementVfo()];
-    gFullWatchBackgroundCount = 0;
-
-    for (uint8_t priority = 0; priority < 2; priority++)
-    {
+    gFullWatchPriorityMask = 0;
+    for (uint8_t priority = 0; priority < 2u; priority++) {
         const uint16_t channel = gEeprom.SCANLIST_PRIORITY_CH[priority];
         if (!IS_MR_CHANNEL(channel))
             continue;
-
         const ChannelAttributes_t *attributes = MR_GetChannelAttributes(channel);
-        if (attributes == NULL ||
-            attributes->band > BAND7_470MHz ||
+        if (attributes == NULL || attributes->band > BAND7_470MHz ||
             channel == gEeprom.VfoInfo[0].CHANNEL_SAVE ||
             channel == gEeprom.VfoInfo[1].CHANNEL_SAVE ||
-            (priority == 1 && channel == gEeprom.SCANLIST_PRIORITY_CH[0]))
+            (priority == 1u && channel == gEeprom.SCANLIST_PRIORITY_CH[0]))
             continue;
-
-        VFO_Info_t *vfo = FullWatchLoadPriority(priority, channel, attributes);
-        if (vfo != NULL)
-            gFullWatchBackgroundVfo[gFullWatchBackgroundCount++] = vfo;
+        if (FullWatchLoadPriority(priority, channel, attributes))
+            gFullWatchPriorityMask |= 1u << priority;
     }
-
+    FullWatchSetForeground(gEeprom.TX_VFO);
 }
 
 static void FullWatchAlternate(void)
@@ -1023,32 +1035,32 @@ static void FullWatchAlternate(void)
     FullWatchInitialize();
     const uint8_t count = 2u + gFullWatchBackgroundCount;
     const uint8_t vfoBIndex = gFullWatchBackgroundCount > 1 ? 2u : 1u;
-    const uint8_t replacementVfo = FullWatchReplacementVfo();
-
     if (gFullWatchSequenceIndex >= count)
     {
-        const bool onVfoB = gRxVfo == &gEeprom.VfoInfo[1] ||
-                            (gRxVfo == gFullWatchForegroundVfo && replacementVfo == 1);
+        const bool onVfoB = gEeprom.RX_VFO == 1u;
         gFullWatchSequenceIndex = onVfoB ? vfoBIndex : 0;
     }
-
     if (++gFullWatchSequenceIndex >= count)
         gFullWatchSequenceIndex = 0;
-
     if (gFullWatchSequenceIndex == 0 || gFullWatchSequenceIndex == vfoBIndex)
     {
         gEeprom.RX_VFO = gFullWatchSequenceIndex == 0 ? 0 : 1;
-        gRxVfo = gEeprom.RX_VFO == replacementVfo
-            ? gFullWatchForegroundVfo
-            : &gEeprom.VfoInfo[gEeprom.RX_VFO];
+        VFO_Info_t *display = APP_GetFullWatchDisplayVfo(gEeprom.RX_VFO);
+        gRxVfo = display != NULL ? display : &gEeprom.VfoInfo[gEeprom.RX_VFO];
+        gCurrentVfo = gRxVfo;
         gFullWatchCurrentBackground = 0xFFu;
         return;
     }
-
-    // Only the four-slot cycle reaches background slot 1, at sequence index 3.
-    const uint8_t background = gFullWatchSequenceIndex == 3u;
-    gEeprom.RX_VFO = replacementVfo;
+    /* Sequence slots are A, priority-0, B, priority-1 in the quad case;
+     * in triple they are A, B, priority-0.  Derive the sidecar index from
+     * the configured priority count instead of treating slot 3 as a magic
+     * value.  This keeps the fourth channel valid after priority swaps and
+     * when only one priority entry is configured. */
+    const uint8_t background = (gFullWatchBackgroundCount > 1u &&
+                                gFullWatchSequenceIndex == 3u) ? 1u : 0u;
+    gEeprom.RX_VFO = FullWatchReplacementVfo();
     gRxVfo = gFullWatchBackgroundVfo[background];
+    gCurrentVfo = gRxVfo;
     gFullWatchCurrentBackground = background;
     gFullWatchScrollPhase = (gFullWatchScrollPhase + 1u) & 3u;
     UI_MAIN_UpdateFullWatchArrows();
@@ -1056,13 +1068,13 @@ static void FullWatchAlternate(void)
 
 VFO_Info_t *APP_GetFullWatchDisplayVfo(uint8_t vfo)
 {
-    const uint8_t replacementVfo = FullWatchReplacementVfo();
-
-    if (gEeprom.DUAL_WATCH != DUAL_WATCH_FULL ||
-        vfo != replacementVfo ||
-        gFullWatchForegroundVfo == &gEeprom.VfoInfo[replacementVfo])
+    if (gEeprom.DUAL_WATCH != DUAL_WATCH_FULL)
         return NULL;
-
+    if (vfo == (gEeprom.TX_VFO & 1u) && gFullWatchManualTxVfo != NULL)
+        return gFullWatchManualTxVfo;
+    const uint8_t replacementVfo = FullWatchReplacementVfo();
+    if (vfo != replacementVfo)
+        return NULL;
     return gFullWatchForegroundVfo;
 }
 
@@ -1082,10 +1094,8 @@ void APP_FullWatchPromoteCurrentBackground(void)
 {
     if (gEeprom.DUAL_WATCH != DUAL_WATCH_FULL ||
         gFullWatchForegroundVfo == NULL ||
-        gRxReceptionMode == RX_MODE_NONE ||
         gScanStateDir != SCAN_OFF ||
-        gCssBackgroundScan ||
-        gFullWatchCurrentBackground >= gFullWatchBackgroundCount)
+        gCssBackgroundScan || gFullWatchCurrentBackground >= gFullWatchBackgroundCount)
         return;
 
     const uint8_t background = gFullWatchCurrentBackground;
@@ -1095,10 +1105,92 @@ void APP_FullWatchPromoteCurrentBackground(void)
     gFullWatchCurrentBackground = 0xFFu;
     gEeprom.RX_VFO = FullWatchReplacementVfo();
     gRxVfo = gFullWatchForegroundVfo;
+    /* Respond follows the promoted RX channel; Main-TX keeps the user's
+     * explicit A/B/C/D selection while the received channel is displayed. */
+    if (gEeprom.CROSS_BAND_RX_TX == CROSS_BAND_OFF)
+        gTxVfo = gFullWatchForegroundVfo;
     gUpdateDisplay = true;
     gUpdateStatus = true;
 }
+
+bool APP_FullWatchSelectNextTx(void)
+{
+    if (gEeprom.DUAL_WATCH != DUAL_WATCH_FULL)
+        return false;
+
+    FullWatchInitialize();
+
+    const bool main_tx_mode = gEeprom.CROSS_BAND_RX_TX != CROSS_BAND_OFF;
+    const VFO_Info_t *current = main_tx_mode ? gFullWatchManualTxVfo : gFullWatchForegroundVfo;
+    uint8_t next = current == &gFullWatchPriorityVfo[0] ? 2u
+                 : current == &gFullWatchPriorityVfo[1] ? 3u : gEeprom.TX_VFO;
+    do {
+        next = (next + 1u) & 3u;
+    } while (next >= 2u && !(gFullWatchPriorityMask & (1u << (next - 2u))));
+
+    if (next < 2u) {
+        gEeprom.TX_VFO = next;
+        if (main_tx_mode)
+            gEeprom.CROSS_BAND_RX_TX = next + 1u;
+    }
+    FullWatchSetForeground(next);
+
+    if (next < 2u) {
+        gEeprom.RX_VFO = FullWatchReplacementVfo();
+        gTxVfo = &gEeprom.VfoInfo[next];
+        gRxVfo = &gEeprom.VfoInfo[gEeprom.RX_VFO];
+    } else {
+        gEeprom.RX_VFO = gEeprom.TX_VFO;
+        gRxVfo = gTxVfo = &gFullWatchPriorityVfo[next - 2u];
+    }
+    gCurrentVfo = gRxVfo;
+    gRxVfoIsActive = false;
+    gDualWatchActive = false;
+    gScheduleDualWatch = false;
+    gDualWatchCountdown_10ms = dual_watch_count_toggle_10ms;
+    RADIO_SetupRegisters(true);
+    gUpdateStatus = true;
+    gUpdateDisplay = true;
+    return true;
+}
+
+static bool APP_FullWatchManualTxSelected(void)
+{
+    return gEeprom.DUAL_WATCH == DUAL_WATCH_FULL &&
+           (gTxVfo == &gFullWatchPriorityVfo[0] || gTxVfo == &gFullWatchPriorityVfo[1]);
+}
+
+bool APP_FullWatchSwitchSelectedVfoMode(void)
+{
+    if (!APP_FullWatchManualTxSelected())
+        return false;
+
+    const uint8_t priority = gTxVfo == &gFullWatchPriorityVfo[1];
+    if (IS_MR_CHANNEL(gTxVfo->CHANNEL_SAVE))
+        gTxVfo->CHANNEL_SAVE = FREQ_CHANNEL_FIRST + FREQUENCY_GetBand(gTxVfo->pRX->Frequency);
+    else
+        gTxVfo->CHANNEL_SAVE = gEeprom.SCANLIST_PRIORITY_CH[priority];
+
+    gCurrentVfo = gTxVfo;
+    gRxVfoIsActive = false;
+    gUpdateStatus = true;
+    gUpdateDisplay = true;
+    return true;
+}
+
 #endif
+
+__attribute__((noinline))
+static void APP_SaveCurrentChannel(uint8_t mode)
+{
+#ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
+    /* C/D frequency-mode edits stay in their virtual VFO instead of being
+     * written over the physical A/B VFO's saved band entry. */
+    if (APP_FullWatchManualTxSelected() && IS_FREQ_CHANNEL(gTxVfo->CHANNEL_SAVE))
+        return;
+#endif
+    SETTINGS_SaveChannel(gTxVfo->CHANNEL_SAVE, gEeprom.TX_VFO, gTxVfo, mode);
+}
 
 static void DualwatchAlternate(void)
 {
@@ -2629,7 +2721,7 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 #endif
 
         if (flagSaveChannel) {
-            SETTINGS_SaveChannel(gTxVfo->CHANNEL_SAVE, gEeprom.TX_VFO, gTxVfo, flagSaveChannel);
+            APP_SaveCurrentChannel(flagSaveChannel);
             flagSaveChannel = false;
 
             if (!SCANNER_IsScanning() && gVfoConfigureMode == VFO_CONFIGURE_NONE)
@@ -2929,7 +3021,7 @@ Skip:
     if (gRequestSaveChannel > 0) { // TODO: remove the gRequestSaveChannel, why use global variable for that??
         if ((!bKeyHeld && !bKeyPressed) || (UI_MENU_GetCurrentMenuId() != 0 && gScreenToDisplay == DISPLAY_MENU) || gScreenToDisplay == DISPLAY_SCANNER)
         {
-            SETTINGS_SaveChannel(gTxVfo->CHANNEL_SAVE, gEeprom.TX_VFO, gTxVfo, gRequestSaveChannel);
+            APP_SaveCurrentChannel(gRequestSaveChannel);
 
             if (!SCANNER_IsScanning() && gVfoConfigureMode == VFO_CONFIGURE_NONE)
                 // gVfoConfigureMode is so as we don't wipe out previously setting this variable elsewhere
@@ -2946,19 +3038,30 @@ Skip:
     }
 
     if (gVfoConfigureMode != VFO_CONFIGURE_NONE) {
-        if (gFlagResetVfos) {
-            RADIO_ConfigureChannel(0, gVfoConfigureMode);
-            RADIO_ConfigureChannel(1, gVfoConfigureMode);
-        }
-        else
-            RADIO_ConfigureChannel(gEeprom.TX_VFO, gVfoConfigureMode);
+#ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
+        if (APP_FullWatchManualTxSelected()) {
+            /* The selected priority channel is a virtual VFO object, not one
+             * of gEeprom.VfoInfo[]. Reapply derived RF state in place so a
+             * menu edit cannot fall back to the physical B VFO. */
+            RADIO_ApplyOffset(gTxVfo);
+            RADIO_ConfigureSquelchAndOutputPower(gTxVfo);
+            RADIO_SetupRegisters(true);
+        } else
+#endif
+        {
+            if (gFlagResetVfos) {
+                RADIO_ConfigureChannel(0, gVfoConfigureMode);
+                RADIO_ConfigureChannel(1, gVfoConfigureMode);
+            }
+            else
+                RADIO_ConfigureChannel(gEeprom.TX_VFO, gVfoConfigureMode);
 
+            gFlagReconfigureVfos = true;
+        }
         if (gRequestDisplayScreen == DISPLAY_INVALID)
             gRequestDisplayScreen = DISPLAY_MAIN;
-
-        gFlagReconfigureVfos = true;
-        gVfoConfigureMode    = VFO_CONFIGURE_NONE;
-        gFlagResetVfos       = false;
+        gVfoConfigureMode = VFO_CONFIGURE_NONE;
+        gFlagResetVfos = false;
     }
 
     if (gFlagReconfigureVfos) {

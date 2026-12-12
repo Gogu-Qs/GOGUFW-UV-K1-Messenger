@@ -189,8 +189,8 @@ bool APP_WaitKeyRelease(void);
 
 /* Host-tool slot management (external flash only, never brick-critical). */
 uint8_t APP_SlotInfo(uint8_t slot, app_header_t *out_header);
-uint8_t APP_SlotErase(uint8_t slot);
-uint8_t APP_SlotWrite(uint8_t slot, uint32_t offset, const uint8_t *data, uint32_t len);
+uint8_t APP_SlotErase(uint8_t slot, bool preserve_config);
+uint8_t APP_SlotTransfer(uint8_t slot, uint32_t offset, void *data, uint16_t len, bool read);
 
 /* Change token used by the modal Apps selector.  A completed host install is
  * published after validation; erasing a slot publishes directly. */

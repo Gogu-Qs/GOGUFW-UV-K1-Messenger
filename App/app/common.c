@@ -1,3 +1,4 @@
+#include "app/app.h"
 #include "app/chFrScanner.h"
 #include "audio.h"
 #include "functions.h"
@@ -26,36 +27,47 @@ void COMMON_KeypadLockToggle()
     }
 }
 
-void COMMON_SwitchVFOs()
+void COMMON_SwitchVFOs(void)
 {
-#ifdef ENABLE_SCAN_RANGES    
+#ifdef ENABLE_SCAN_RANGES
     gScanRangeStart = 0;
 #endif
-    gEeprom.TX_VFO ^= 1;
-
     if (gInputBoxIndex > 0) {
         gInputBoxIndex = 0;
         gHasVfoBackup = false;
     }
 
-    if (gEeprom.CROSS_BAND_RX_TX != CROSS_BAND_OFF)
-        gEeprom.CROSS_BAND_RX_TX = gEeprom.TX_VFO + 1;
-    if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
-        && gEeprom.DUAL_WATCH != DUAL_WATCH_FULL
+    if (APP_FullWatchSelectNextTx()) {
+        /* F+2 requests a physical VFO reload for the regular A/B path. */
+        gVfoConfigureMode = VFO_CONFIGURE_NONE;
+    } else
 #endif
-    )
-        gEeprom.DUAL_WATCH = gEeprom.TX_VFO + 1;
+    {
+        gEeprom.TX_VFO ^= 1;
+        if (gEeprom.CROSS_BAND_RX_TX != CROSS_BAND_OFF)
+            gEeprom.CROSS_BAND_RX_TX = gEeprom.TX_VFO + 1;
+        if (gEeprom.DUAL_WATCH != DUAL_WATCH_OFF
+#ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
+            && gEeprom.DUAL_WATCH != DUAL_WATCH_FULL
+#endif
+        )
+            gEeprom.DUAL_WATCH = gEeprom.TX_VFO + 1;
 
-    gRequestSaveSettings  = 1;
-    gFlagReconfigureVfos  = true;
-    gScheduleDualWatch = true;
+        gFlagReconfigureVfos = true;
+        gScheduleDualWatch = true;
+    }
 
+    gRequestSaveSettings = true;
     gRequestDisplayScreen = DISPLAY_MAIN;
 }
 
 void COMMON_SwitchVFOMode()
 {
+#ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
+    if (APP_FullWatchSwitchSelectedVfoMode())
+        return;
+#endif
 #ifdef ENABLE_NOAA
     if (gEeprom.VFO_OPEN && !IS_NOAA_CHANNEL(gTxVfo->CHANNEL_SAVE))
 #else

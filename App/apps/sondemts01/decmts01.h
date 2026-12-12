@@ -16,7 +16,9 @@ typedef struct {
 enum {
     MTS01_HAS_POS  = 1u,
     MTS01_HAS_TEMP = 2u,
-    MTS01_HAS_ID   = 4u
+    MTS01_HAS_ID   = 4u,
+    MTS01_HAS_ALT  = 8u,
+    MTS01_HAS_VEL  = 16u
 };
 
 typedef struct {

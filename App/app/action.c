@@ -75,7 +75,7 @@
     #include "ui/menu.h"
 #endif
 
-#if defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) && !defined(ENABLE_FEAT_F4HWN_BEAM)
+#if defined(ENABLE_FEAT_F4HWN_OVERLAY_BEAM) && !defined(ENABLE_FEAT_F4HWN_BEAM)
 static void ACTION_Beam(void);
 #endif
 
@@ -170,7 +170,7 @@ static void (*const action_opt_table_asset[ACTION_OPT_LEN])(void) FW_ASSET = {
         [ACTION_OPT_REMOVE_OFFSET] = &ACTION_Remove_Offset,
     #endif
 #endif
-#if defined(ENABLE_FEAT_F4HWN_BEAM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+#if defined(ENABLE_FEAT_F4HWN_BEAM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_BEAM)
     [ACTION_OPT_BEAM] = &ACTION_Beam,
 #endif
 #ifdef ENABLE_FEAT_F4HWN_RXTX_LOG
@@ -240,7 +240,7 @@ static action_handler_t ACTION_GetHandler(uint8_t action)
 #ifndef ENABLE_FEAT_F4HWN_BEACON
         case ACTION_OPT_BEACON:   shortcut = APP_SHORTCUT_BEACON;   break;
 #endif
-#ifndef ENABLE_FEAT_F4HWN_BEAM
+#if defined(ENABLE_FEAT_F4HWN_OVERLAY_BEAM) && !defined(ENABLE_FEAT_F4HWN_BEAM)
         case ACTION_OPT_BEAM:     shortcut = APP_SHORTCUT_BEAM;     break;
 #endif
         case ACTION_OPT_TONECALL: shortcut = APP_SHORTCUT_TONECALL; break;
@@ -434,7 +434,7 @@ inline static bool ACTION_IsBlockedInFM(uint8_t action)
         case ACTION_OPT_REMOVE_OFFSET:
     #endif
 #endif
-#if defined(ENABLE_FEAT_F4HWN_BEAM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
+#if defined(ENABLE_FEAT_F4HWN_BEAM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_BEAM)
         case ACTION_OPT_BEAM:
 #endif
 #if defined(ENABLE_FEAT_F4HWN_FOXHUNT) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
@@ -618,7 +618,7 @@ static void ACTION_LaunchApp(uint8_t shortcut)
 }
 #endif
 
-#if defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) && !defined(ENABLE_FEAT_F4HWN_BEAM)
+#if defined(ENABLE_FEAT_F4HWN_OVERLAY_BEAM) && !defined(ENABLE_FEAT_F4HWN_BEAM)
 static void ACTION_Beam(void)
 {
     ACTION_LaunchApp(APP_SHORTCUT_BEAM);

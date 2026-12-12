@@ -12,7 +12,9 @@ CORE_APPS = ("FMMemory.app", "FMVFO.app", "Search.app")
 EXTRA_APPS = (
     "APRSEdit.app", "APRSRX.app", "APRSTX.app",
     "ACARSRXGOGU.app", "SystemInfo.app", "FlashMapGOGU.app",
+    "KISSTNC.app", "SondeFind.app", "SondeMTS01.app",
 )
+EXPERIMENTAL_APPS = ("APRSMSGTX.app", "APRSMSGRX.app")
 
 
 def write_zip(path, files):
@@ -51,12 +53,16 @@ def main():
 
     files = {f"{prefix}.bin": firmware, chirp_name: chirp.read_bytes()}
     apps = {name: (args.apps / name).read_bytes() for name in CORE_APPS + EXTRA_APPS}
+    experimental = {name: (args.apps / name).read_bytes() for name in EXPERIMENTAL_APPS}
     args.output.mkdir(parents=True, exist_ok=True)
     for name, contents in files.items():
         (args.output / name).write_bytes(contents)
 
     app_zip = f"{prefix}-Apps.zip"
     write_zip(args.output / app_zip, {name: apps[name] for name in CORE_APPS})
+
+    experimental_zip = f"{prefix}-APRS-MSG-Experimental.zip"
+    write_zip(args.output / experimental_zip, experimental)
 
     full_zip = f"{prefix}.zip"
     full_contents = files | apps
@@ -65,7 +71,7 @@ def main():
     })
 
     public_files = files | {
-        name: (args.output / name).read_bytes() for name in (app_zip, full_zip)
+        name: (args.output / name).read_bytes() for name in (app_zip, experimental_zip, full_zip)
     }
     (args.output / "SHA256SUMS.txt").write_bytes(checksums(public_files))
 

@@ -42,6 +42,8 @@ void     APP_OverlayRadioService(void);
 #ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
 // Ends any priority swap; the swap state is rebuilt on the next watch cycle.
 void APP_FullWatchReset(void);
+bool APP_FullWatchSelectNextTx(void);
+bool APP_FullWatchSwitchSelectedVfoMode(void);
 void APP_FullWatchPromoteCurrentBackground(void);
 VFO_Info_t *APP_GetFullWatchDisplayVfo(uint8_t vfo);
 // Requires Full Watch mode; initializes the background VFOs on first access.

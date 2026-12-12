@@ -28,9 +28,7 @@
     #include "app/fm.h"
 #endif
 #include "app/generic.h"
-#ifdef ENABLE_FEAT_F4HWN_FULL_WATCH
-    #include "app/action.h"
-#endif
+#include "app/action.h"
 #include "app/menu.h"
 #ifdef ENABLE_MESSENGER
 #include "app/messenger_rf.h"
@@ -259,6 +257,11 @@ static bool MENU_FindSetting(uint8_t id, MenuSetting *setting)
     return false;
 }
 
+static bool MENU_IsActionAssignment(uint8_t menu_id)
+{
+    return menu_id >= MENU_F1SHRT && menu_id <= MENU_MLONG;
+}
+
 int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
 {
     MenuSetting setting;
@@ -484,15 +487,6 @@ int MENU_GetLimits(uint8_t menu_id, int32_t *pMin, int32_t *pMax)
             *pMax = 3500;
             break;
 
-        case MENU_F1SHRT:
-        case MENU_F1LONG:
-        case MENU_F2SHRT:
-        case MENU_F2LONG:
-        case MENU_MLONG:
-            //*pMin = 0;
-            *pMax = SIDEFUNCTION_COUNT - 1;
-            break;
-
 #ifdef ENABLE_FEAT_F4HWN
         case MENU_SET_PWR:
             *pMax = ARRAY_SIZE(gSubMenu_SET_PWR) - 1;
@@ -577,6 +571,8 @@ void MENU_AcceptSetting(void)
             gSubMenuSelection = setting.minimum;
         else if (gSubMenuSelection > setting.maximum)
             gSubMenuSelection = setting.maximum;
+        if (MENU_IsActionAssignment(menu_id) && !ACTION_IsAvailable(gSubMenuSelection))
+            return;
         *setting.value = (unsigned char)gSubMenuSelection;
         gRequestSaveSettings = true;
         return;
@@ -989,22 +985,6 @@ void MENU_AcceptSetting(void)
             return;
         }
 
-        case MENU_F1SHRT:
-        case MENU_F1LONG:
-        case MENU_F2SHRT:
-        case MENU_F2LONG:
-        case MENU_MLONG:
-            {
-                uint8_t * fun[]= {
-                    &gEeprom.KEY_1_SHORT_PRESS_ACTION,
-                    &gEeprom.KEY_1_LONG_PRESS_ACTION,
-                    &gEeprom.KEY_2_SHORT_PRESS_ACTION,
-                    &gEeprom.KEY_2_LONG_PRESS_ACTION,
-                    &gEeprom.KEY_M_LONG_PRESS_ACTION};
-                *fun[UI_MENU_GetCurrentMenuId()-MENU_F1SHRT] = gSubMenuSelection;
-            }
-            break;
-
 #ifdef ENABLE_FEAT_F4HWN
         case MENU_SET_PWR:
             gSetting_set_pwr = gSubMenuSelection;
@@ -1065,7 +1045,18 @@ static void MENU_ClampSelection(int8_t Direction)
         return;
     }
 
-    if (!MENU_GetLimits(UI_MENU_GetCurrentMenuId(), &Min, &Max))
+    const uint8_t menu_id = UI_MENU_GetCurrentMenuId();
+    if (MENU_IsActionAssignment(menu_id))
+    {
+        int32_t action = gSubMenuSelection;
+        do {
+            action = NUMBER_AddWithWraparound(action, Direction, ACTION_OPT_NONE, ACTION_OPT_LEN - 1);
+        } while (action != ACTION_OPT_NONE && !ACTION_IsAvailable(action));
+        gSubMenuSelection = action;
+        return;
+    }
+
+    if (!MENU_GetLimits(menu_id, &Min, &Max))
     {
         int32_t Selection = gSubMenuSelection;
         if (Selection < Min) Selection = Min;
@@ -1081,7 +1072,9 @@ void MENU_ShowCurrentSetting(void)
     MenuSetting setting;
     if (MENU_FindSetting(menu_id, &setting))
     {
-        gSubMenuSelection = *setting.value;
+        const uint8_t value = *setting.value;
+        gSubMenuSelection = !MENU_IsActionAssignment(menu_id) || ACTION_IsAvailable(value)
+                          ? value : ACTION_OPT_NONE;
         return;
     }
     switch (menu_id)
@@ -1383,24 +1376,6 @@ void MENU_ShowCurrentSetting(void)
             gSubMenuSelection = gBatteryCalibration[3];
             break;
 
-        case MENU_F1SHRT:
-        case MENU_F1LONG:
-        case MENU_F2SHRT:
-        case MENU_F2LONG:
-        case MENU_MLONG:
-        {
-            uint8_t * fun[]= {
-                &gEeprom.KEY_1_SHORT_PRESS_ACTION,
-                &gEeprom.KEY_1_LONG_PRESS_ACTION,
-                &gEeprom.KEY_2_SHORT_PRESS_ACTION,
-                &gEeprom.KEY_2_LONG_PRESS_ACTION,
-                &gEeprom.KEY_M_LONG_PRESS_ACTION};
-            uint8_t id = *fun[UI_MENU_GetCurrentMenuId()-MENU_F1SHRT];
-
-            gSubMenuSelection = id < ACTION_OPT_LEN ? id : ACTION_OPT_NONE;
-            break;
-        }
-
 #ifdef ENABLE_FEAT_F4HWN
         case MENU_SET_PWR:
             gSubMenuSelection = gSetting_set_pwr;
@@ -1699,7 +1674,7 @@ static void MENU_Key_0_to_9(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
     if (Offset == gInputBoxIndex)
         gInputBoxIndex = 0;
 
-    if (Value <= Max)
+    if (Value <= Max && (!MENU_IsActionAssignment(m) || ACTION_IsAvailable(Value)))
     {
         gSubMenuSelection = Value;
         return;

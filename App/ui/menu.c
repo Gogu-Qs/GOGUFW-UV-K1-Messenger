@@ -1654,15 +1654,8 @@ void UI_DisplayMenu(void)
         case MENU_F2SHRT:
         case MENU_F2LONG:
         case MENU_MLONG:
-        {
-            const uint8_t action = gSubMenuSelection;
             FW_ASSETS_STRCPY(String, gSubMenu_SIDEFUNCTIONS, gSubMenuSelection);
-            if (!ACTION_IsAvailable(action)) {
-                strcpy(top_right_badge, "N/A");
-                top_right_badge_line = 5;
-            }
             break;
-        }
 
 #ifdef ENABLE_FEAT_F4HWN_SLEEP
         case MENU_SET_OFF:

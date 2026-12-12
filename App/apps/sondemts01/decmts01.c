@@ -20,7 +20,7 @@ static void emit_bit(decmts01_t *d, uint8_t bit)
     if (d->state == ST_SEARCH) {
         uint8_t e, ei;
         d->sync = (d->sync << 1) | bit;
-        if (d->bit_count < 32u) { d->bit_count++; return; }
+        if (d->bit_count < 32u && ++d->bit_count < 32u) return;
         e = pop32(d->sync ^ SYNC_WORD);
         ei = pop32((~d->sync) ^ SYNC_WORD);
         if (e > 2u && ei > 2u) return;
@@ -59,7 +59,6 @@ bool decmts01_push(decmts01_t *d, uint16_t sample)
 {
     int32_t x = (int32_t)sample << 8;
     if (d->state == ST_DONE) return true;
-    if (d->mean_q8 < 0) d->mean_q8 = x;
     int32_t e = x - d->mean_q8;
     if (d->state != ST_DATA) d->mean_q8 += e >> 7;
 
@@ -110,8 +109,13 @@ static int32_t number(const uint8_t *p, uint32_t scale)
 {
     bool neg = *p == '-';
     if (neg || *p == '+') p++;
+    if (*p < '0' || *p > '9') return INT32_MIN;
     uint32_t v = 0;
-    while (*p >= '0' && *p <= '9') { v = v * 10u + (uint8_t)(*p++ - '0'); }
+    while (*p >= '0' && *p <= '9') {
+        if (v > 214748364u) return INT32_MIN;
+        v = v * 10u + (uint8_t)(*p++ - '0');
+    }
+    if (v > (INT32_MAX - scale) / scale) return INT32_MIN;
     v *= scale;
     if (*p == '.') {
         p++;
@@ -141,17 +145,33 @@ bool decmts01_parse(const decmts01_t *d, mts01_info_t *out)
     text[128] = 0;
     uint8_t *z = (uint8_t *)out;
     for (uint16_t i = 0; i < sizeof *out; i++) z[i] = 0;
-    p = field(text, 0); for (uint8_t i = 0; i < 8u && *p && *p != ','; i++) out->id[i] = (char)*p++;
+    p = text;
+    for (uint8_t i = 0; i < 8u && *p && *p != ','; i++) out->id[i] = (char)*p++;
     if (out->id[0]) out->flags |= MTS01_HAS_ID;
     out->frame = (uint16_t)number(field(text, 2), 1u);
-    out->batt_mv = (uint16_t)number(field(text, 4), 1u);
+    int32_t batt = number(field(text, 4), 1u);
+    if (batt > 0 && batt <= 20000) out->batt_mv = (uint16_t)batt;
+
     out->lat_e5 = number(field(text, 5), 100000u);
     out->lon_e5 = number(field(text, 6), 100000u);
+    if ((uint32_t)out->lat_e5 + 9000000u <= 18000000u &&
+        (uint32_t)out->lon_e5 + 18000000u <= 36000000u &&
+        (out->lat_e5 || out->lon_e5))
+        out->flags |= MTS01_HAS_POS;
+
     out->alt_m = number(field(text, 7), 1u);
-    out->heading_10 = (uint16_t)number(field(text, 8), 10u);
-    out->speed_10 = (uint16_t)number(field(text, 9), 10u);
-    out->temp_10 = temperature((uint16_t)number(field(text, 11), 10u));
-    if (out->lat_e5 || out->lon_e5) out->flags |= MTS01_HAS_POS;
-    if (out->temp_10 != -32768) out->flags |= MTS01_HAS_TEMP;
+    if ((uint32_t)out->alt_m + 2000u <= 102000u) out->flags |= MTS01_HAS_ALT;
+
+    int32_t heading = number(field(text, 8), 10u);
+    int32_t speed = number(field(text, 9), 10u);
+    if ((uint32_t)heading <= 3600u && (uint32_t)speed <= 9990u) {
+        out->heading_10 = (uint16_t)heading;
+        out->speed_10 = (uint16_t)speed;
+        out->flags |= MTS01_HAS_VEL;
+    }
+
+    const int32_t thermistor = number(field(text, 11), 10u);
+    out->temp_10 = (uint32_t)thermistor <= UINT16_MAX ? temperature((uint16_t)thermistor) : INT16_MIN;
+    if (out->temp_10 != INT16_MIN) out->flags |= MTS01_HAS_TEMP;
     return true;
 }

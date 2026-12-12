@@ -27,15 +27,19 @@ Needs the overlay API level 3 serial ports (`APP_CAP_SERIAL`, see
 
 ## Use
 
-1. VFO on the APRS frequency (144.800 MHz in Region 1), FM. Launch **KISS TNC**.
+1. In **APRS Edit**, save the local APRS frequency to the shared APRS TX
+   profile (144.800 MHz is the default). Launch **KISS TNC**.
 2. APRSdroid: Preferences > Connection: protocol **TNC (KISS)**, type **USB
    serial** (the baud rate is ignored), empty KISS init string. Connect the
    radio to the phone through the OTG adapter, start tracking, accept the USB
    permission. APRSdroid's device filter does not list the radio, so the
    connection is started by hand.
-3. Stations heard appear on the map; beacons and messages go out on the VFO.
+3. Stations heard appear on the map. Beacons and messages go out on the
+   APRS frequency.
 
-Frequency, power and bandwidth come from the VFO, as in the other apps.
+On GOGUFW the firmware tunes KISS TNC to the APRS profile on launch and
+restores the selected VFO on exit. If no compatible profile is available,
+it uses 144.800 MHz.
 
 ## Screen and keys
 

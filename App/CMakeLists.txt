@@ -61,7 +61,9 @@ endif()
 
 if("${TARGET}" MATCHES "^gogufw[.]")
     set_source_files_properties(ui/helper.c PROPERTIES COMPILE_OPTIONS "-Oz")
-    target_compile_definitions(App INTERFACE ENABLE_GOGUFW_SYSINFO_QR)
+    string(REGEX REPLACE "^v" "" GOGUFW_UART_VERSION "${VERSION_STRING_2}")
+    target_compile_definitions(App INTERFACE ENABLE_GOGUFW_SYSINFO_QR ENABLE_GOGUFW_MARINE_COMPAT
+        "GOGUFW_UART_ID=\"${GOGUFW_UART_VERSION}\"")
 endif()
 
 macro(enable_feature feature)
@@ -315,6 +317,7 @@ if(ENABLE_GOGUFW_CALLTX)
         PROPERTIES COMPILE_OPTIONS "-Oz;-fno-inline-functions")
 endif()
 enable_feature(ENABLE_GOGUFW_SCRAMBLER)
+enable_feature(ENABLE_GOGUFW_AM_MODE_PTT)
 
 # Size-pressure fallback only. The GOGUFW release preset keeps the complete
 # F4HWN RX/TX log unless the final integration gate says otherwise.

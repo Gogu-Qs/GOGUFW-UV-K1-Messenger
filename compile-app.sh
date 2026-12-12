@@ -88,7 +88,11 @@ for app in "${TARGETS[@]}"; do
             -e PATH="/opt/toolchain/bin:/usr/bin:/bin" -e APP_VMA="$APP_VMA" \
             "$IMAGE" bash -c "set -eo pipefail; rm -f -- \"\$1\"; sed 's/\r$//' ./build.sh | bash" \
             bash "$app.map"; then
-        appfile=$(ls -1 "$APPS_DIR/$app"/*.app 2>/dev/null | head -1)
+        case "$app" in
+            aprsmsg)   appfile="$APPS_DIR/$app/APRSMSGTX.app" ;;
+            aprsmsgrx) appfile="$APPS_DIR/$app/APRSMSGRX.app" ;;
+            *)         appfile=$(ls -1 "$APPS_DIR/$app"/*.app 2>/dev/null | head -1) ;;
+        esac
         if [ -n "$appfile" ] && [ -f "$appfile" ]; then
             cp -f "$appfile" "$OUT_DIR/"
             base=$(basename "$appfile")

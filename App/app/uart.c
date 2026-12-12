@@ -378,14 +378,20 @@ void UART_SendAircopy(const uint16_t *data, uint8_t words)
 static void SendVersion(uint32_t Port)
 {
     REPLY_0514_t Reply;
-
     Reply.Data.Padding[0] = Reply.Data.Padding[1] = 0;
     Reply.Header.ID = 0x0515;
     Reply.Header.Size = sizeof(Reply.Data);
-    /* UV Studio selects the v7 Fusion capability probe from the canonical
-     * host identity. Keep GOGUFW branding on the radio, while speaking the
-     * exact upstream platform identity over the programming protocol. */
-    strncpy(Reply.Data.Version, "F4HWN v7.0.0", sizeof(Reply.Data.Version));
+    /* UV Studio uses the first dotted version for the catalog and slot
+     * count. It normalizes v7.0 to v7.0.0. Keep the product version second. */
+#ifdef GOGUFW_UART_ID
+    #define UART_HOST_ID "v7.0 GOGU " GOGUFW_UART_ID
+#else
+    #define UART_HOST_ID "F4HWN v7.0.0"
+#endif
+    _Static_assert(sizeof(UART_HOST_ID) <= sizeof(Reply.Data.Version),
+                   "UART firmware identity exceeds the protocol field");
+    strncpy(Reply.Data.Version, UART_HOST_ID, sizeof(Reply.Data.Version));
+#undef UART_HOST_ID
     Reply.Data.bHasCustomAesKey = bHasCustomAesKey;
     Reply.Data.bIsInLockScreen = bIsInLockScreen;
     Reply.Data.Challenge[0] = gChallenge[0];
@@ -1446,102 +1452,107 @@ void UART_HandleCommand(uint32_t Port)
             if (uart_command.Header.Size < 1u) break;   // needs Data[0] (slot)
             gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
             uint8_t slot = uart_command.Data[0];
-            app_header_t hdr;
-            memset(&hdr, 0, sizeof(hdr));
-            uint8_t status = APP_SlotInfo(slot, &hdr);
-            struct __attribute__((packed)) {
+            // Leave leading padding so the raw app header remains word-aligned.
+            struct {
+                uint16_t Padding;
                 Header_t Header;
-                uint8_t  Slot;
-                uint8_t  Status;
-                uint8_t  Hdr[sizeof(app_header_t)];
-            } Reply;
-            Reply.Header.ID   = 0x0731;
-            Reply.Header.Size = 2 + sizeof(app_header_t);
-            Reply.Slot        = slot;
-            Reply.Status      = status;
-            memcpy(Reply.Hdr, &hdr, sizeof(hdr));
-            SendReply(Port, &Reply, sizeof(Reply));
+                uint8_t Slot;
+                uint8_t Status;
+                app_header_t AppHeader;
+            } reply;
+            _Static_assert(offsetof(__typeof__(reply), AppHeader) ==
+                           sizeof(uint16_t) + sizeof(Header_t) + 2u,
+                           "Invalid application info reply layout");
+            reply.Status = APP_SlotInfo(slot, &reply.AppHeader);
+            if (reply.Status == APP_ERR_SLOT)
+                memset(&reply.AppHeader, 0, sizeof(reply.AppHeader));
+            reply.Header.ID = 0x0731;
+            reply.Header.Size = 2u + sizeof(reply.AppHeader);
+            reply.Slot = slot;
+            SendReply(Port, (uint8_t *)&reply + offsetof(__typeof__(reply), Header),
+                      sizeof(reply) - sizeof(reply.Padding));
             break;
         }
 
-        case 0x0732: // app slot erase: wipe the 8 KiB slot region, but the app's tagged settings (see APP_SlotErase)
+        case 0x0732: // erase one app slot, optionally preserving its settings
+        case 0x0736: // validate the app header
         {
-            if (uart_command.Header.Size < 6u) break;   // needs Data[0] slot + Data[2..5] timestamp
-            gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
-            uint8_t  slot = uart_command.Data[0];
-            uint32_t ts   = (uint32_t)uart_command.Data[2]
-                          | ((uint32_t)uart_command.Data[3] << 8)
-                          | ((uint32_t)uart_command.Data[4] << 16)
-                          | ((uint32_t)uart_command.Data[5] << 24);
-            uint8_t status = (ts != mb_port_timestamp(Port))
-                           ? APP_ERR_AUTH : APP_SlotErase(slot);
-            struct __attribute__((packed)) {
+            const bool erase = uart_command.Header.ID == 0x0732;
+            if (uart_command.Header.Size < (erase ? 6u : 1u))
+                break;
+            gSerialConfigCountDown_500ms = 12;
+            const uint8_t slot = uart_command.Data[0];
+            uint8_t status;
+            if (erase) {
+                uint16_t ts_low, ts_high;
+                memcpy(&ts_low, &uart_command.Data[2], sizeof(ts_low));
+                memcpy(&ts_high, &uart_command.Data[4], sizeof(ts_high));
+                const uint32_t ts = ts_low | ((uint32_t)ts_high << 16);
+                const uint8_t mode = uart_command.Data[1];
+                if (ts != mb_port_timestamp(Port))
+                    status = APP_ERR_AUTH;
+                else
+                    status = mode > 1u ? APP_ERR_SIZE : APP_SlotErase(slot, mode == 0u);
+            } else {
+                status = APP_ValidateSlot(slot, NULL);
+                // Report the change even when the installed app is incompatible.
+                APP_NotifySlotChanged();
+            }
+            struct {
                 Header_t Header;
-                uint8_t  Slot;
-                uint8_t  Status;
-            } Reply;
-            Reply.Header.ID   = 0x0733;
-            Reply.Header.Size = 2;
-            Reply.Slot        = slot;
-            Reply.Status      = status;
-            SendReply(Port, &Reply, sizeof(Reply));
+                uint8_t Slot;
+                uint8_t Status;
+            } reply = {{uart_command.Header.ID + 1u, 2u}, slot, status};
+            SendReply(Port, &reply, sizeof(reply));
             break;
         }
 
-        case 0x0734: // app slot write: program bytes at slot+offset (pre-erased)
+        case 0x0734: // app slot write
+        case 0x0760: // app slot read for UV Studio ordering
         {
-            if (uart_command.Header.Size < 12u)
+            const bool read = uart_command.Header.ID == 0x0760;
+            const uint16_t request_size = uart_command.Header.Size;
+            if (request_size < 12u || (read && request_size != 12u))
                 break;
             gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
-            uint8_t  slot   = uart_command.Data[0];
-            uint32_t offset = (uint32_t)uart_command.Data[2]
-                            | ((uint32_t)uart_command.Data[3] << 8)
-                            | ((uint32_t)uart_command.Data[4] << 16)
-                            | ((uint32_t)uart_command.Data[5] << 24);
-            uint16_t len    = (uint16_t)(uart_command.Data[6]
-                            | ((uint16_t)uart_command.Data[7] << 8));
-            uint32_t ts     = (uint32_t)uart_command.Data[8]
-                            | ((uint32_t)uart_command.Data[9] << 8)
-                            | ((uint32_t)uart_command.Data[10] << 16)
-                            | ((uint32_t)uart_command.Data[11] << 24);
-            uint8_t status;
-            if (ts != mb_port_timestamp(Port))
-                status = APP_ERR_AUTH;
-            else if (len > uart_command.Header.Size - 12u)
-                status = APP_ERR_SIZE;
-            else
-                status = APP_SlotWrite(slot, offset, &uart_command.Data[12], len);
-            struct __attribute__((packed)) {
+            const uint8_t slot = uart_command.Data[0];
+            uint16_t offset_low, offset_high, len;
+            uint32_t ts;
+            memcpy(&offset_low, &uart_command.Data[2], sizeof(offset_low));
+            memcpy(&offset_high, &uart_command.Data[4], sizeof(offset_high));
+            memcpy(&len, &uart_command.Data[6], sizeof(len));
+            memcpy(&ts, &uart_command.Data[8], sizeof(ts));
+            const uint32_t offset = offset_low | ((uint32_t)offset_high << 16);
+            struct {
                 Header_t Header;
-                uint8_t  Slot;
-                uint8_t  Status;
-            } Reply;
-            Reply.Header.ID   = 0x0735;
-            Reply.Header.Size = 2;
-            Reply.Slot        = slot;
-            Reply.Status      = status;
-            SendReply(Port, &Reply, sizeof(Reply));
-            break;
-        }
+                uint8_t Slot;
+                uint8_t Status;
+                uint16_t Size;
+                uint32_t Offset;
+                uint8_t Data[128];
+            } reply;
+            _Static_assert(sizeof(reply) <= MAX_REPLY_SIZE &&
+                           offsetof(__typeof__(reply), Data) == sizeof(Header_t) + 8u,
+                           "Invalid application read reply layout");
 
-        case 0x0736: // app slot validate: header only (code CRC is checked at launch)
-        {
-            if (uart_command.Header.Size < 1u) break;   // needs Data[0] (slot)
-            gSerialConfigCountDown_500ms = 12; // keep serial mode alive (6 s)
-            uint8_t  slot = uart_command.Data[0];
-            uint8_t  status = APP_ValidateSlot(slot, NULL);
-            // Also when refused: an incompatible app is installed and listed all the same.
-            APP_NotifySlotChanged();
-            struct __attribute__((packed)) {
-                Header_t Header;
-                uint8_t  Slot;
-                uint8_t  Status;
-            } Reply;
-            Reply.Header.ID   = 0x0737;
-            Reply.Header.Size = 2;
-            Reply.Slot        = slot;
-            Reply.Status      = status;
-            SendReply(Port, &Reply, sizeof(Reply));
+            uint8_t status = APP_ERR_AUTH;
+            if (ts == mb_port_timestamp(Port)) {
+                const bool valid_size = read ? len && len <= sizeof(reply.Data)
+                                             : len <= request_size - 12u;
+                status = valid_size
+                       ? APP_SlotTransfer(slot, offset, read ? reply.Data : &uart_command.Data[12], len, read)
+                       : APP_ERR_SIZE;
+            }
+            reply.Header.ID = uart_command.Header.ID + 1u;
+            reply.Header.Size = 2u;
+            reply.Slot = slot;
+            reply.Status = status;
+            if (read) {
+                reply.Size = status == APP_OK ? len : 0u;
+                reply.Header.Size = 8u + reply.Size;
+                reply.Offset = offset;
+            }
+            SendReply(Port, &reply, sizeof(Header_t) + reply.Header.Size);
             break;
         }
 #endif
