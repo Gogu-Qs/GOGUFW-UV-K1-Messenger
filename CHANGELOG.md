@@ -25,7 +25,7 @@
 
 - **APRS MSG TX 0.6** keeps the three most recent recipients, including their SSIDs. The four-row recipient list includes **NEW CALL**. A completed transmission opens **APRS MSG RX 0.8** automatically.
 - **APRS MSG RX 0.8** shows a session Inbox with message previews and matching ACK/REJ packets. It can reply automatically to numbered messages and uses the normal backlight timer and a short beep for a new message. **1** toggles the background VFO check.
-- Both apps are supplied in a separate experimental ZIP. The modem and ACK paths passed software tests. End-to-end RF reception on the radio remains unverified.
+- The experimental ZIP includes both apps and the matching APRS Edit, APRS TX and APRS RX overlays. MSG TX and MSG RX read the shared APRS TX profile configured through APRS Edit. The modem and ACK paths passed software tests. End-to-end RF reception on the radio remains unverified.
 
 ## GOGUFW 5.0.2
 

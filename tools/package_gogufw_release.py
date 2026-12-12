@@ -14,7 +14,9 @@ EXTRA_APPS = (
     "ACARSRXGOGU.app", "SystemInfo.app", "FlashMapGOGU.app",
     "KISSTNC.app", "SondeFind.app", "SondeMTS01.app",
 )
-EXPERIMENTAL_APPS = ("APRSMSGTX.app", "APRSMSGRX.app")
+EXPERIMENTAL_APPS = (
+    "APRSEdit.app", "APRSRX.app", "APRSTX.app", "APRSMSGTX.app", "APRSMSGRX.app",
+)
 
 
 def write_zip(path, files):
